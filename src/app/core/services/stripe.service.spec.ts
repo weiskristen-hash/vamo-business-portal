@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { StripeService, StripePlan } from './stripe.service';
 import { AuthService } from './auth.service';
 import { I18nService } from '../i18n/i18n.service';
-import { runtimeConfig, DEV_DIRECTUS_CARD_FLOWS } from '../config/runtime-config';
+import { runtimeConfig, DEV_DIRECTUS_CARD_FLOWS, buildInitialConfig } from '../config/runtime-config';
 
 describe('StripeService', () => {
   let service: StripeService;
@@ -985,12 +985,12 @@ describe('StripeService', () => {
       });
     });
 
-    it('wires verified development Directus flow IDs when targeting quepasa-api.c1oud7.de while keeping production unpopulated', () => {
+    it('wires verified Directus card-setup flow IDs across both production api.vamo-app.com and quepasa-api.c1oud7.de (F-02)', () => {
       runtimeConfig.reset();
       expect(runtimeConfig.directusUrl).toBe('https://api.vamo-app.com');
-      expect(runtimeConfig.stripeCreateSetupIntentFlow).toBe('');
-      expect(runtimeConfig.stripeFinalizeSetupIntentFlow).toBe('');
-      expect(runtimeConfig.stripeSetDefaultPaymentMethodFlow).toBe('');
+      expect(runtimeConfig.stripeCreateSetupIntentFlow).toBe('b1c4e8a2-7f3d-4e9a-8c1b-2d5f6a9e0c31');
+      expect(runtimeConfig.stripeFinalizeSetupIntentFlow).toBe('c2d5f9b3-8e4a-4f0b-9d2c-3e6a7b0f1d42');
+      expect(runtimeConfig.stripeSetDefaultPaymentMethodFlow).toBe('d3e6a0c4-9f5b-4a1c-8e3d-4f7b8c1a2e53');
 
       runtimeConfig.setDirectusUrl('https://quepasa-api.c1oud7.de');
       expect(runtimeConfig.directusUrl).toBe('https://quepasa-api.c1oud7.de');
@@ -1003,17 +1003,11 @@ describe('StripeService', () => {
       expect(runtimeConfig.stripeSetDefaultPaymentMethodFlow).toBe(
         DEV_DIRECTUS_CARD_FLOWS.stripeSetDefaultPaymentMethodFlow
       );
-      expect(runtimeConfig.stripeGetPaymentMethodsFlow).toBe(
-        DEV_DIRECTUS_CARD_FLOWS.stripeGetPaymentMethodsFlow
-      );
-      expect(runtimeConfig.stripeDetachPaymentMethodFlow).toBe(
-        DEV_DIRECTUS_CARD_FLOWS.stripeDetachPaymentMethodFlow
-      );
 
       runtimeConfig.setDirectusUrl('https://api.vamo-app.com');
-      expect(runtimeConfig.stripeCreateSetupIntentFlow).toBe('');
-      expect(runtimeConfig.stripeFinalizeSetupIntentFlow).toBe('');
-      expect(runtimeConfig.stripeSetDefaultPaymentMethodFlow).toBe('');
+      expect(runtimeConfig.stripeCreateSetupIntentFlow).toBe('b1c4e8a2-7f3d-4e9a-8c1b-2d5f6a9e0c31');
+      expect(runtimeConfig.stripeFinalizeSetupIntentFlow).toBe('c2d5f9b3-8e4a-4f0b-9d2c-3e6a7b0f1d42');
+      expect(runtimeConfig.stripeSetDefaultPaymentMethodFlow).toBe('d3e6a0c4-9f5b-4a1c-8e3d-4f7b8c1a2e53');
     });
   });
 
@@ -1026,6 +1020,7 @@ describe('StripeService', () => {
         stripeCreateSubscriptionFromSetupFlow: '442c21fa-eca5-4c54-bc34-f7e77465343f',
         stripeGetSubscriptionFlow: 'a48e3dee-3d94-471b-804f-16ada69737cf',
         stripeCancelSubscriptionFlow: 'flow-cancel-sub',
+        stripePreviewInvoiceEnabled: false,
       });
     });
 
@@ -1055,6 +1050,7 @@ describe('StripeService', () => {
         '3b580ce9-5023-446f-ad4c-55c8ee5db4fd',
         {
           code: 'FOUNDERS90',
+          priceId: 'price_basic_59',
         },
       );
       expect(preview.verified).toBe(true);
@@ -1820,6 +1816,7 @@ describe('StripeService', () => {
     });
 
     it('10. preserves minor-unit checkout calculations and formatExactPrice()', async () => {
+      runtimeConfig.updateConfig({ stripePreviewInvoiceEnabled: false });
       expect(service.formatExactPrice(5900, 'usd')).toBe('$59.00');
       expect(service.formatExactPrice(3100, 'usd')).toBe('$31.00');
       expect(service.formatExactPrice(0, 'usd')).toBe('$0.00');
@@ -2246,26 +2243,23 @@ describe('StripeService', () => {
   describe('Stripe - Preview Invoice Integration (f1e2d3c4-5b6a-4789-8a0b-1c2d3e4f5a67)', () => {
     const PREVIEW_FLOW_UUID = 'f1e2d3c4-5b6a-4789-8a0b-1c2d3e4f5a67';
 
-    it('keeps production stripePreviewInvoiceFlow disabled by default and activates verified UUID on Quepasa staging or explicit enablement', () => {
+    it('enables verified stripePreviewInvoiceFlow UUID across both production api.vamo-app.com and Quepasa staging while allowing explicit disablement (F-02)', () => {
       runtimeConfig.reset();
-      expect(runtimeConfig.stripePreviewInvoiceFlow).toBe('');
-      expect(service.isPlanChangeUpgradePreviewConfigured()).toBe(false);
+      expect(runtimeConfig.stripePreviewInvoiceFlow).toBe(PREVIEW_FLOW_UUID);
+      expect(service.isPlanChangeUpgradePreviewConfigured()).toBe(true);
 
-      // Switching to Quepasa staging host enables verified Flow UUID automatically
       runtimeConfig.setDirectusUrl('https://quepasa-api.c1oud7.de');
       expect(runtimeConfig.stripePreviewInvoiceFlow).toBe(PREVIEW_FLOW_UUID);
       expect(DEV_DIRECTUS_CARD_FLOWS.stripePreviewInvoiceFlow).toBe(PREVIEW_FLOW_UUID);
       expect(service.isPlanChangeUpgradePreviewConfigured()).toBe(true);
 
-      // Switching back to production host disables automatic invocation until production Flow is enabled
       runtimeConfig.setDirectusUrl('https://api.vamo-app.com');
-      expect(runtimeConfig.stripePreviewInvoiceFlow).toBe('');
-      expect(service.isPlanChangeUpgradePreviewConfigured()).toBe(false);
-
-      // Production configuration path activates the exact verified UUID once stripePreviewInvoiceEnabled is true
-      runtimeConfig.updateConfig({ stripePreviewInvoiceEnabled: true });
       expect(runtimeConfig.stripePreviewInvoiceFlow).toBe(PREVIEW_FLOW_UUID);
       expect(service.isPlanChangeUpgradePreviewConfigured()).toBe(true);
+
+      runtimeConfig.updateConfig({ stripePreviewInvoiceEnabled: false });
+      expect(runtimeConfig.stripePreviewInvoiceFlow).toBe('');
+      expect(service.isPlanChangeUpgradePreviewConfigured()).toBe(false);
     });
 
     it('previews a $29 -> $59 mid-cycle upgrade with proration credit, proration charge, minor-unit amounts, and prorationDate parity', async () => {
@@ -2804,7 +2798,7 @@ describe('StripeService', () => {
         elements: mockElements,
         clientSecret: 'pi_123_secret_xyz',
         redirect: 'if_required',
-        confirmParams: undefined,
+        confirmParams: { return_url: expect.stringContaining('/app/billing?checkout_redirect=1') },
       });
 
       await service.confirmSetup(mockStripe, mockElements, undefined, 'seti_123_secret_xyz');
@@ -2812,8 +2806,147 @@ describe('StripeService', () => {
         elements: mockElements,
         clientSecret: 'seti_123_secret_xyz',
         redirect: 'if_required',
-        confirmParams: undefined,
+        confirmParams: { return_url: expect.stringContaining('/app/billing?checkout_redirect=1') },
       });
+    });
+  });
+
+  describe('Mobile App Parity: Authoritative Invoice Preview, Promo & 3DS Helpers (F-02, F-04, F-09)', () => {
+    it('invokes f1e2d3c4 (Stripe - Preview Invoice) for initial full-price and Vamo_go $0.00 subscription previews', async () => {
+      runtimeConfig.reset();
+      const flowSpy = vi.spyOn(service, 'flowPost');
+
+      // 1. Full-price Starter preview via f1e2d3c4
+      flowSpy.mockResolvedValueOnce({
+        mode: 'new',
+        currency: 'usd',
+        subtotal: 2900,
+        discount: 0,
+        tax: 0,
+        total: 2900,
+        amountDueNow: 2900,
+        nextAmount: 2900,
+      });
+      const fullPreview = await service.previewSubscriptionCheckout({
+        priceId: 'price_starter_29',
+        planAmount: 2900,
+        planCurrency: 'usd',
+        planInterval: 'month',
+        planName: 'Starter Plan',
+        customerEmail: 'business@example.com',
+      });
+      expect(flowSpy).toHaveBeenCalledWith(
+        'f1e2d3c4-5b6a-4789-8a0b-1c2d3e4f5a67',
+        { priceId: 'price_starter_29' },
+      );
+      expect(fullPreview.verified).toBe(true);
+      expect(fullPreview.amountSource).toBe('server_invoice_preview');
+      expect(fullPreview.isEstimated).toBe(false);
+      expect(fullPreview.amountDueToday).toBe(2900);
+
+      // 2. Vamo_go 100%-off 1-month intro preview (live Stripe promo_1UY9f82aqrJCvAj3oufjJ81Z / xDGpJwLT): validates via 3b580ce9 with priceId, then previews via f1e2d3c4
+      flowSpy
+        .mockResolvedValueOnce({
+          extract_promo: {
+            valid: true,
+            promoCodeId: 'promo_1UY9f82aqrJCvAj3oufjJ81Z',
+            name: 'Vamo_go',
+            percentOff: 100,
+            duration: 'repeating',
+            durationInMonths: 1,
+          },
+        })
+        .mockResolvedValueOnce({
+          mode: 'new',
+          currency: 'usd',
+          subtotal: 2900,
+          discount: 2900,
+          tax: 0,
+          total: 0,
+          amountDueNow: 0,
+          nextAmount: 2900,
+        });
+
+      const vamoGoPreview = await service.previewSubscriptionCheckout({
+        priceId: 'price_starter_29',
+        planAmount: 2900,
+        planCurrency: 'usd',
+        planInterval: 'month',
+        planName: 'Starter Plan',
+        promotionCode: 'Vamo_go',
+        customerEmail: 'business@example.com',
+      });
+      expect(flowSpy).toHaveBeenCalledWith(
+        '3b580ce9-5023-446f-ad4c-55c8ee5db4fd',
+        { code: 'Vamo_go', priceId: 'price_starter_29' },
+      );
+      expect(flowSpy).toHaveBeenCalledWith(
+        'f1e2d3c4-5b6a-4789-8a0b-1c2d3e4f5a67',
+        { priceId: 'price_starter_29', promotionCode: 'promo_1UY9f82aqrJCvAj3oufjJ81Z' },
+      );
+      expect(vamoGoPreview.verified).toBe(true);
+      expect(vamoGoPreview.amountDueToday).toBe(0);
+      expect(vamoGoPreview.discountAmount).toBe(2900);
+      expect(vamoGoPreview.renewalAmount).toBe(2900);
+      expect(vamoGoPreview.couponDuration).toBe('repeating');
+      expect(vamoGoPreview.couponDurationInMonths).toBe(1);
+    });
+
+    it('blocks new subscription preview when f1e2d3c4 detects an existing active/trialing/past_due subscription (F-01 frontend guard)', async () => {
+      runtimeConfig.reset();
+      vi.spyOn(service, 'flowPost').mockResolvedValueOnce({
+        mode: 'upgrade',
+        currency: 'usd',
+        subtotal: 5900,
+        amountDueNow: 3000,
+      });
+
+      const blocked = await service.previewSubscriptionCheckout({
+        priceId: 'price_basic_59',
+        planAmount: 5900,
+        planCurrency: 'usd',
+        planInterval: 'month',
+        planName: 'Basic Plan',
+        customerEmail: 'pastdue@example.com',
+      });
+      expect(blocked.verified).toBe(false);
+      expect(blocked.verificationStatus).toBe('mismatch_blocked');
+      expect(blocked.errorCode).toBe('EXISTING_SUBSCRIPTION_DETECTED');
+    });
+
+    it('fails closed when f1e2d3c4 invoice preview fails', async () => {
+      runtimeConfig.reset();
+      vi.spyOn(service, 'flowPost').mockRejectedValueOnce(new Error('Directus 502'));
+
+      const unavailable = await service.previewSubscriptionCheckout({
+        priceId: 'price_basic_59',
+        planAmount: 5900,
+        planCurrency: 'usd',
+        planInterval: 'month',
+        planName: 'Basic Plan',
+        customerEmail: 'business@example.com',
+      });
+      expect(unavailable.verified).toBe(false);
+      expect(unavailable.verificationStatus).toBe('unavailable');
+    });
+
+    it('builds same-origin Business Portal return URLs and never redirects to app.vamo-app.com (F-04)', () => {
+      const url = service.buildPortalReturnUrl('/app/billing', { checkout_redirect: '1' });
+      expect(url).toContain('/app/billing?checkout_redirect=1');
+      expect(url).not.toContain('app.vamo-app.com');
+    });
+
+    it('prevents empty window.__VAMO_CONFIG__ strings from overriding newly enabled environment.ts Directus Flow UUIDs (Section 5)', () => {
+      const cfg = buildInitialConfig({
+        stripePreviewInvoiceFlow: '',
+        stripeCreateSetupIntentFlow: '   ',
+        stripeFinalizeSetupIntentFlow: '',
+        stripeSetDefaultPaymentMethodFlow: '',
+      });
+      expect(cfg.stripePreviewInvoiceFlow).toBe('f1e2d3c4-5b6a-4789-8a0b-1c2d3e4f5a67');
+      expect(cfg.stripeCreateSetupIntentFlow).toBe('b1c4e8a2-7f3d-4e9a-8c1b-2d5f6a9e0c31');
+      expect(cfg.stripeFinalizeSetupIntentFlow).toBe('c2d5f9b3-8e4a-4f0b-9d2c-3e6a7b0f1d42');
+      expect(cfg.stripeSetDefaultPaymentMethodFlow).toBe('d3e6a0c4-9f5b-4a1c-8e3d-4f7b8c1a2e53');
     });
   });
 });
