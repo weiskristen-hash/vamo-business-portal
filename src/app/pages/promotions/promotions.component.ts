@@ -1418,8 +1418,14 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   promoResult = signal<PromoResult | null>(null);
   couponLoading = signal<boolean>(false);
   couponError = signal<string | null>(null);
+  redirectRecoveryState = signal<'idle' | 'auth_pending' | 'payment_verified' | 'activation_pending' | 'completed' | 'verification_failed'>('idle');
   private boostRedirectHandled = false;
+  private boostRedirectInFlight = false;
   private processedBoostRedirects = new Set<string>();
+  private currentPaymentIntentId: string | null = null;
+  private currentApprovedAmount: number | null = null;
+  private currentApprovedCurrency: string | null = null;
+  private currentPriceId: string | null = null;
 
   // Payment Confirmation & Activation Protection (Event-Scoped)
   paymentConfirmedByEvent = signal<Map<string, Set<AddonType>>>(new Map());
@@ -1906,14 +1912,17 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     this.useNewCard.set(true);
   }
 
-  private computePlacementDiscount(amount: number, promo: PromoResult): number {
+  private computePlacementDiscount(amount: number, promo: PromoResult, currency: string = 'usd'): number {
     if (!promo?.valid || amount <= 0) return 0;
+    if (typeof promo.promoCodeId !== 'string' || !/^promo_[A-Za-z0-9_]+$/.test(promo.promoCodeId.trim())) {
+      return 0;
+    }
     if (typeof promo.percentOff === 'number' && promo.percentOff > 0) {
-      return promo.percentOff >= 100
-        ? amount
-        : Math.min(amount, Math.round(amount * (promo.percentOff / 100)));
+      const finalAmount = Math.round(amount * (1 - promo.percentOff / 100));
+      return Math.max(0, Math.min(amount, amount - finalAmount));
     }
     if (typeof promo.amountOff === 'number' && promo.amountOff > 0) {
+      if (promo.currency && promo.currency.toLowerCase() !== (currency || 'usd').toLowerCase()) return 0;
       return Math.min(amount, Math.round(promo.amountOff));
     }
     return 0;
@@ -1976,11 +1985,27 @@ export class PromotionsComponent implements OnInit, OnDestroy {
       const result = singlePriceId
         ? await this.stripeService.validatePromoCode(code, singlePriceId)
         : await this.stripeService.validatePromoCode(code);
-      if (result?.valid) {
+      const cleanPromoId = typeof result?.promoCodeId === 'string' ? result.promoCodeId.trim() : '';
+      const targetCurrency = this.primaryCurrency().toLowerCase();
+      const hasCurrencyMismatch = Boolean(
+        result?.amountOff && result?.currency && result.currency.toLowerCase() !== targetCurrency,
+      );
+      const hasDiscountEvidence = Boolean(
+        (typeof result?.percentOff === 'number' && result.percentOff > 0) ||
+          (typeof result?.amountOff === 'number' && result.amountOff > 0),
+      );
+      if (result?.valid && /^promo_[A-Za-z0-9_]+$/.test(cleanPromoId) && hasDiscountEvidence && !hasCurrencyMismatch) {
         this.promoResult.set({
           ...result,
+          promoCodeId: cleanPromoId,
           name: result.name ?? code,
         });
+      } else if (result?.valid) {
+        this.couponError.set(
+          hasCurrencyMismatch
+            ? this.i18n.t('PORTAL.PROMOTIONS.COUPON_NOT_APPLICABLE')
+            : this.i18n.t('PORTAL.PROMOTIONS.COUPON_ERROR'),
+        );
       } else {
         this.couponError.set(this.i18n.t(this.boostCouponErrorKey(result?.code ?? result?.error ?? null)));
       }
@@ -2178,7 +2203,17 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     }
 
     try {
-      const promoCodeId = this.promoResult()?.valid ? this.promoResult()?.promoCodeId : undefined;
+      const activePromo = this.promoResult();
+      const expectedPlacementAmount = activePromo?.valid
+        ? Math.max(0, price.amount - this.computePlacementDiscount(price.amount, activePromo, price.currency))
+        : price.amount;
+      if (activePromo?.valid && (!activePromo.promoCodeId || !/^promo_[A-Za-z0-9_]+$/.test(activePromo.promoCodeId))) {
+        this.promoResult.set(null);
+        this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.COUPON_ERROR' });
+        this.pendingQueue = [];
+        return;
+      }
+      const promoCodeId = activePromo?.valid ? activePromo.promoCodeId : undefined;
       const result = promoCodeId
         ? await this.stripeService.createAddonPayment(
             price.id,
@@ -2196,8 +2231,25 @@ export class PromotionsComponent implements OnInit, OnDestroy {
             undefined
           );
 
-      // If 100% coupon / free
+      // Hard stop if customer approved a $0 promotional boost but backend returned a chargeable PaymentIntent
+      if (activePromo?.valid && expectedPlacementAmount === 0 && !('free' in result && result.free === true)) {
+        this.promoResult.set(null);
+        this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_UNEXPECTED_CHARGE_FOR_FREE' });
+        this.pendingQueue = [];
+        return;
+      }
+
+      // If 100% coupon / free verified by backend
       if ('free' in result && result.free) {
+        if (
+          (result as any).clientSecret ||
+          (result as any).paymentIntentId ||
+          (activePromo !== null && (!promoCodeId || expectedPlacementAmount !== 0))
+        ) {
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
+          this.pendingQueue = [];
+          return;
+        }
         try {
           await this.stripeService.applyAddon(type, undefined, eventId, undefined);
           this.recordPlacementSuccess(type, eventId);
@@ -2205,12 +2257,25 @@ export class PromotionsComponent implements OnInit, OnDestroy {
           await this.processQueue(providerId, eventId);
           return;
         } catch (freeErr: any) {
+          if (String(freeErr?.message || freeErr?.code || '').includes('ADDON_ALREADY_APPLIED')) {
+            this.recordPlacementSuccess(type, eventId);
+            this.pendingQueue.shift();
+            await this.processQueue(providerId, eventId);
+            return;
+          }
           this.handlePaymentFailure(freeErr);
           return;
         }
       }
 
       const paidResult = result as { clientSecret: string; paymentIntentId: string };
+      const resolvedPiId =
+        paidResult.paymentIntentId ||
+        (paidResult.clientSecret?.includes('_secret_') ? paidResult.clientSecret.split('_secret_')[0] : null);
+      this.currentPaymentIntentId = resolvedPiId;
+      this.currentApprovedAmount = expectedPlacementAmount;
+      this.currentApprovedCurrency = (price.currency || 'usd').toLowerCase();
+      this.currentPriceId = price.id;
       const savedCard = this.selectedSavedMethod();
 
       if (savedCard && !this.useNewCard()) {
@@ -2434,22 +2499,106 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     });
   }
 
+  private static readonly BOOST_3DS_CTX_KEY = 'vamo_boost_3ds_ctx';
+  private static readonly PROCESSED_BOOST_3DS_KEY = 'vamo_processed_boost_3ds_intents';
+
+  private readStoredBoostRedirectContext(): any | null {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(PromotionsComponent.BOOST_3DS_CTX_KEY);
+        return raw ? JSON.parse(raw) : null;
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+    return null;
+  }
+
+  private writeStoredBoostRedirectContext(ctx: Record<string, any>): void {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(PromotionsComponent.BOOST_3DS_CTX_KEY, JSON.stringify(ctx));
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+
+  private removeStoredBoostRedirectContext(): void {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(PromotionsComponent.BOOST_3DS_CTX_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private hasProcessedBoostIntent(intentId: string): boolean {
+    if (this.processedBoostRedirects.has(intentId)) return true;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(PromotionsComponent.PROCESSED_BOOST_3DS_KEY);
+        const list: string[] = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) && list.includes(intentId);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return false;
+  }
+
+  private markBoostIntentProcessed(intentId: string): void {
+    this.processedBoostRedirects.add(intentId);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(PromotionsComponent.PROCESSED_BOOST_3DS_KEY);
+        const list: string[] = raw ? JSON.parse(raw) : [];
+        const next = Array.isArray(list) ? [...new Set([...list, intentId])].slice(-20) : [intentId];
+        sessionStorage.setItem(PromotionsComponent.PROCESSED_BOOST_3DS_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   private buildBoostReturnUrl(eventId: string, type: AddonType): string {
+    const user = this.authService.currentUser;
+    const providerId = user?.provider_link?.id ?? null;
+    const price = type === 'main_banner' ? this.mainBannerPrice() : this.whatsHotPrice();
+    const promo = this.promoResult();
+    const fallbackAmount = price
+      ? (promo?.valid ? Math.max(0, price.amount - this.computePlacementDiscount(price.amount, promo, price.currency)) : price.amount)
+      : null;
+    if (user?.id && providerId && (this.currentPriceId || price?.id)) {
+      this.writeStoredBoostRedirectContext({
+        userId: user.id,
+        providerId,
+        eventId,
+        boostType: type,
+        priceId: this.currentPriceId ?? price?.id ?? null,
+        expectedPaymentIntentId: this.currentPaymentIntentId,
+        approvedAmountDue: this.currentApprovedAmount ?? fallbackAmount,
+        approvedCurrency: this.currentApprovedCurrency ?? (price?.currency || 'usd').toLowerCase(),
+        promoCodeId: promo?.valid ? (promo.promoCodeId ?? null) : null,
+        stage: 'auth_pending',
+        createdAt: Date.now(),
+      });
+    }
     if (typeof (this.stripeService as any).buildPortalReturnUrl === 'function') {
       return this.stripeService.buildPortalReturnUrl('/app/promotions', {
         boost_redirect: '1',
-        eventId,
-        boost_type: type,
       });
     }
     const origin =
       typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
         ? window.location.origin
         : 'https://business.vamo-app.com';
-    return `${origin}/app/promotions?boost_redirect=1&eventId=${encodeURIComponent(eventId)}&boost_type=${encodeURIComponent(type)}`;
+    return `${origin}/app/promotions?boost_redirect=1`;
   }
 
   private async handleBoostRedirectIfPresent(): Promise<void> {
+    if (this.boostRedirectInFlight) return;
     const qMap = this.route.snapshot?.queryParamMap;
     const boostRedirect = qMap?.get('boost_redirect');
     const boostTypeParam = qMap?.get('boost_type');
@@ -2458,67 +2607,220 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     const piSecret = qMap?.get('payment_intent_client_secret');
     const redirectStatus = qMap?.get('redirect_status');
 
-    if (!boostRedirect && !piId && !piSecret) return;
+    const hasRedirectUrlParams = Boolean(boostRedirect || piId || piSecret);
+    const storedCtx = this.readStoredBoostRedirectContext();
+    const isResumingPendingRecovery = Boolean(
+      !hasRedirectUrlParams &&
+        storedCtx &&
+        (storedCtx.stage === 'payment_verified' || storedCtx.stage === 'activation_pending'),
+    );
 
-    try {
-      if (typeof this.router?.navigate === 'function') {
-        void this.router.navigate([], {
-          relativeTo: this.route,
-          queryParams: {
-            boost_redirect: null,
-            boost_type: null,
-            payment_intent: null,
-            payment_intent_client_secret: null,
-            redirect_status: null,
-          },
-          queryParamsHandling: 'merge',
-          replaceUrl: true,
-        });
+    if (!hasRedirectUrlParams && !isResumingPendingRecovery) return;
+
+    if (hasRedirectUrlParams) {
+      try {
+        if (typeof this.router?.navigate === 'function') {
+          void this.router.navigate([], {
+            relativeTo: this.route,
+            queryParams: {
+              boost_redirect: null,
+              boost_type: null,
+              payment_intent: null,
+              payment_intent_client_secret: null,
+              redirect_status: null,
+            },
+            queryParamsHandling: 'merge',
+            replaceUrl: true,
+          });
+        }
+      } catch {
+        // Ignore partial router mock errors
       }
-    } catch {
-      // Ignore partial router mock errors
     }
 
-    if (redirectStatus === 'canceled' || redirectStatus === 'failed') {
-      this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_FAILED' });
+    const user = this.authService.currentUser;
+    const currentProviderId = user?.provider_link?.id ?? null;
+    if (!storedCtx || typeof storedCtx !== 'object' || !user?.id || !currentProviderId) {
+      this.redirectRecoveryState.set('verification_failed');
+      this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
       return;
     }
 
-    const boostType: AddonType | null =
-      boostTypeParam === 'main_banner' || boostTypeParam === 'whats_hot'
-        ? boostTypeParam
+    // Enforce authenticated business & user binding (block cross-business recovery without deleting other user context)
+    if (storedCtx.userId !== user.id || storedCtx.providerId !== currentProviderId) {
+      this.redirectRecoveryState.set('verification_failed');
+      this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
+      return;
+    }
+
+    const boundEventId = typeof storedCtx.eventId === 'string' ? storedCtx.eventId : null;
+    const boundBoostType: AddonType | null =
+      storedCtx.boostType === 'main_banner' || storedCtx.boostType === 'whats_hot'
+        ? storedCtx.boostType
         : null;
+    const expectedPiId =
+      typeof storedCtx.expectedPaymentIntentId === 'string' && storedCtx.expectedPaymentIntentId.startsWith('pi_')
+        ? storedCtx.expectedPaymentIntentId
+        : null;
+
+    // Reject missing context fields, unowned/unpublished target event, or modified URL eventId / boost_type params
+    const ownedEvent = boundEventId ? this.publishedEvents().find((e) => e.id === boundEventId) : null;
     if (
-      !boostType ||
-      !eventIdParam ||
-      !piSecret ||
-      typeof (this.stripeService as any).retrievePaymentIntentStatus !== 'function'
+      !boundEventId ||
+      !boundBoostType ||
+      !expectedPiId ||
+      !ownedEvent ||
+      typeof storedCtx.priceId !== 'string' ||
+      typeof storedCtx.approvedAmountDue !== 'number' ||
+      typeof storedCtx.approvedCurrency !== 'string' ||
+      (eventIdParam && eventIdParam !== boundEventId) ||
+      (boostTypeParam && boostTypeParam !== boundBoostType)
     ) {
-      this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_FAILED' });
+      this.redirectRecoveryState.set('verification_failed');
+      this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
       return;
     }
 
-    const resolvedPiId = piId || (piSecret.includes('_secret_') ? piSecret.split('_secret_')[0] : piSecret);
-    if (this.processedBoostRedirects.has(resolvedPiId)) return;
-    this.processedBoostRedirects.add(resolvedPiId);
+    if (this.hasProcessedBoostIntent(expectedPiId)) {
+      this.redirectRecoveryState.set('completed');
+      this.removeStoredBoostRedirectContext();
+      return;
+    }
 
+    this.boostRedirectInFlight = true;
     try {
-      const piState = await this.stripeService.retrievePaymentIntentStatus(piSecret);
-      if (piState.error || piState.status !== 'succeeded') {
-        this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_FAILED' });
+      // ── STAGE 1: Verify PaymentIntent ID, Status, Amount & Currency ──
+      if (!isResumingPendingRecovery && storedCtx.stage === 'auth_pending') {
+        const callbackPiId =
+          (typeof piId === 'string' && piId.trim() ? piId.trim() : null) ??
+          (typeof piSecret === 'string' && piSecret.includes('_secret_') ? piSecret.split('_secret_')[0] : null);
+        const secretMatchesExpected = Boolean(
+          typeof piSecret === 'string' && piSecret.startsWith(`${expectedPiId}_secret_`),
+        );
+        if (!callbackPiId || callbackPiId !== expectedPiId || (piSecret && !secretMatchesExpected)) {
+          this.redirectRecoveryState.set('verification_failed');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
+          return;
+        }
+
+        if (!piSecret) {
+          if (redirectStatus === 'canceled') {
+            this.removeStoredBoostRedirectContext();
+            this.redirectRecoveryState.set('verification_failed');
+            this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_CANCELED' });
+            return;
+          }
+          this.redirectRecoveryState.set('auth_pending');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_STATUS_UNKNOWN' });
+          return;
+        }
+
+        if (typeof (this.stripeService as any).retrievePaymentIntentStatus !== 'function') {
+          this.redirectRecoveryState.set('auth_pending');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_STATUS_UNKNOWN' });
+          return;
+        }
+
+        let piState: Awaited<ReturnType<StripeService['retrievePaymentIntentStatus']>>;
+        try {
+          piState = await this.stripeService.retrievePaymentIntentStatus(piSecret);
+        } catch {
+          this.redirectRecoveryState.set('auth_pending');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_STATUS_UNKNOWN' });
+          return;
+        }
+
+        if (piState.error || !piState.status) {
+          this.redirectRecoveryState.set('auth_pending');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_STATUS_UNKNOWN' });
+          return;
+        }
+        if (piState.id && piState.id !== expectedPiId) {
+          this.redirectRecoveryState.set('verification_failed');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
+          return;
+        }
+        if (piState.status === 'processing') {
+          this.redirectRecoveryState.set('auth_pending');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_STATUS_UNKNOWN' });
+          return;
+        }
+        if (piState.status === 'canceled') {
+          this.removeStoredBoostRedirectContext();
+          this.redirectRecoveryState.set('verification_failed');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_CANCELED' });
+          return;
+        }
+        if (piState.status !== 'succeeded') {
+          this.removeStoredBoostRedirectContext();
+          this.redirectRecoveryState.set('verification_failed');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_FAILED' });
+          return;
+        }
+
+        if (
+          typeof piState.amount !== 'number' ||
+          piState.amount !== storedCtx.approvedAmountDue ||
+          typeof piState.currency !== 'string' ||
+          piState.currency.toLowerCase() !== storedCtx.approvedCurrency.toLowerCase()
+        ) {
+          this.removeStoredBoostRedirectContext();
+          this.redirectRecoveryState.set('verification_failed');
+          this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
+          return;
+        }
+
+        storedCtx.stage = 'payment_verified';
+        this.writeStoredBoostRedirectContext(storedCtx);
+        this.redirectRecoveryState.set('payment_verified');
+      }
+
+      if (storedCtx.stage !== 'payment_verified' && storedCtx.stage !== 'activation_pending') {
+        this.redirectRecoveryState.set('verification_failed');
+        this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_VERIFICATION_MISMATCH' });
         return;
       }
-      this.markPaymentConfirmed(boostType, eventIdParam);
+
+      // ── STAGE 2: Activate Bound Event Boost Placement ──
+      this.selectedEventId.set(boundEventId);
+      const alreadyActiveOnEvent =
+        boundBoostType === 'main_banner' ? Boolean(ownedEvent.is_main_banner) : Boolean(ownedEvent.is_whats_hot);
+      if (alreadyActiveOnEvent) {
+        this.markBoostIntentProcessed(expectedPiId);
+        this.removeStoredBoostRedirectContext();
+        this.redirectRecoveryState.set('completed');
+        this.successDescriptor.set({ key: 'PORTAL.PROMOTIONS.SUCCESS_DESC' });
+        return;
+      }
+
+      this.markPaymentConfirmed(boundBoostType, boundEventId);
+      storedCtx.stage = 'activation_pending';
+      this.writeStoredBoostRedirectContext(storedCtx);
+      this.redirectRecoveryState.set('activation_pending');
+
       try {
-        await this.stripeService.applyAddon(boostType, undefined, eventIdParam, undefined);
-        this.clearPaymentConfirmed(boostType, eventIdParam);
-        this.recordPlacementSuccess(boostType, eventIdParam);
+        await this.stripeService.applyAddon(boundBoostType, undefined, boundEventId, undefined);
+        this.clearPaymentConfirmed(boundBoostType, boundEventId);
+        this.recordPlacementSuccess(boundBoostType, boundEventId);
+        this.markBoostIntentProcessed(expectedPiId);
+        this.removeStoredBoostRedirectContext();
+        this.redirectRecoveryState.set('completed');
         this.successDescriptor.set({ key: 'PORTAL.PROMOTIONS.SUCCESS_DESC' });
       } catch (applyErr: any) {
-        this.handleActivationFailure(boostType, eventIdParam, applyErr);
+        if (String(applyErr?.message || applyErr?.code || '').includes('ADDON_ALREADY_APPLIED')) {
+          this.clearPaymentConfirmed(boundBoostType, boundEventId);
+          this.recordPlacementSuccess(boundBoostType, boundEventId);
+          this.markBoostIntentProcessed(expectedPiId);
+          this.removeStoredBoostRedirectContext();
+          this.redirectRecoveryState.set('completed');
+          this.successDescriptor.set({ key: 'PORTAL.PROMOTIONS.SUCCESS_DESC' });
+          return;
+        }
+        // Keep storedCtx at activation_pending (NOT marked completed) so browser refresh can reconcile
+        this.handleActivationFailure(boundBoostType, boundEventId, applyErr);
       }
-    } catch {
-      this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_3DS_FAILED' });
+    } finally {
+      this.boostRedirectInFlight = false;
     }
   }
 
@@ -2533,6 +2835,10 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     this.stripeInstance = null;
     this.stripeElements = null;
     this.currentMountedType.set(null);
+    this.currentPaymentIntentId = null;
+    this.currentApprovedAmount = null;
+    this.currentApprovedCurrency = null;
+    this.currentPriceId = null;
     this.stripeService.cleanup();
   }
 

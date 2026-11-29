@@ -1653,8 +1653,12 @@ export const esTranslations: Record<string, any> = {
       "SUBSCRIPTION_CARD_CONSENT_DISTINCTION_NOTE": "El método de pago de renovación de tu suscripción debe permanecer almacenado para la facturación recurrente incluso si dejas sin marcar el guardado opcional para futuras compras únicas. Cualquier opción de autocompletado de Stripe Link en el formulario es independiente de la autorización opcional de VAMO para futuras compras.",
       "WARN_SUBSCRIPTION_CARD_NOT_VERIFIED": "Tu suscripción está activa, pero aún no pudimos verificar tu tarjeta de renovación guardada. Por favor revisa la sección de Métodos de pago a continuación.",
       "REDIRECT_VERIFYING": "Verificando la autenticación de tu pago con Stripe…",
-      "ERROR_3DS_FAILED": "La autenticación bancaria no se completó o falló. No se realizó ningún cargo a tu tarjeta — por favor inténtalo de nuevo o usa otra tarjeta.",
+      "REDIRECT_ACTIVATION_PENDING_TITLE": "Pago verificado — Activación pendiente",
+      "REDIRECT_ACTIVATION_PENDING": "Tu pago fue verificado y la activación de tu suscripción aún se está confirmando. No envíes el pago de nuevo — actualiza la facturación en unos momentos para revisar tu plan.",
+      "ERROR_3DS_FAILED": "La autenticación bancaria no se completó o falló. Por favor inténtalo de nuevo o usa otra tarjeta.",
       "ERROR_3DS_CANCELED": "La autenticación se canceló antes de completarse. Tu suscripción no ha sido activada.",
+      "ERROR_3DS_STATUS_UNKNOWN": "No pudimos confirmar el estado de tu autenticación bancaria o pago en este momento. Actualiza la facturación para revisar tu cuenta antes de intentar otro pago.",
+      "ERROR_REDIRECT_VERIFICATION_MISMATCH": "No pudimos verificar este retorno de pago con tu sesión de compra activa. Actualiza la facturación para revisar el estado actual de tu cuenta antes de realizar otro pago.",
       "ERROR_EXISTING_SUBSCRIPTION_DETECTED": "Ya existe una suscripción asociada a esta cuenta en Stripe (por ejemplo, con pago pendiente o en período de prueba). Actualiza la facturación o contacta al soporte de VAMO antes de iniciar un nuevo pago.",
       "ADDON_SINGLE_POST_FREE_BTN": "Activar publicación adicional gratis",
       "ADDON_ORIGINAL_PRICE": "Precio original",
@@ -1758,7 +1762,11 @@ export const esTranslations: Record<string, any> = {
       "SUMMARY_DISCOUNT": "Descuento:",
       "ACTIVATE_FREE_BTN": "Activar posicionamiento gratis",
       "REDIRECT_VERIFYING": "Verificando la autenticación de tu pago con Stripe…",
-      "ERROR_3DS_FAILED": "La autenticación bancaria falló o fue cancelada. Tu posicionamiento no se activó — por favor inténtalo de nuevo."
+      "ERROR_3DS_FAILED": "La autenticación bancaria no se completó o falló. Tu posicionamiento no se activó — por favor inténtalo de nuevo.",
+      "ERROR_3DS_CANCELED": "La autenticación se canceló antes de completarse. Tu posicionamiento no ha sido activado.",
+      "ERROR_3DS_STATUS_UNKNOWN": "No pudimos confirmar el estado de tu pago en este momento. Actualiza esta página para revisar tus posicionamientos antes de enviar otro pago.",
+      "ERROR_3DS_VERIFICATION_MISMATCH": "No pudimos verificar este retorno de pago con la promoción seleccionada. Actualiza esta página para revisar tus posicionamientos antes de intentarlo de nuevo.",
+      "ERROR_UNEXPECTED_CHARGE_FOR_FREE": "Pago detenido por tu seguridad: Aprobaste una promoción gratis ($0), pero se generó un cobro. No se realizó ningún cargo a tu tarjeta."
     },
     "PLACEHOLDER": {
       "BADGE_DEVELOPMENT": "En desarrollo activo",

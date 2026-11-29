@@ -110,6 +110,7 @@ describe('PromotionsComponent', () => {
   ];
 
   async function createComponent(queryEventId: string | null = null) {
+    sessionStorage.clear();
     mockActivatedRoute = {
       snapshot: {
         queryParamMap: {
@@ -1329,8 +1330,47 @@ describe('PromotionsComponent', () => {
       );
     });
 
-    it('recovers 3D Secure boost redirect only when retrievePaymentIntentStatus confirms succeeded and blocks failed authentication (F-04)', async () => {
+    it('recovers 3D Secure boost redirect only when bound context, PI ID, amount, and currency match, and blocks tampered URL params, cross-business recovery, and unverified free promos', async () => {
       await createComponent();
+      const writeBoostCtx = (overrides: Record<string, any> = {}) => {
+        sessionStorage.setItem(
+          'vamo_boost_3ds_ctx',
+          JSON.stringify({
+            userId: 'usr-1',
+            providerId: 'prov-101',
+            eventId: 'ev-1',
+            boostType: 'whats_hot',
+            priceId: 'price_whats_hot_test',
+            expectedPaymentIntentId: 'pi_boost_3ds_ok',
+            approvedAmountDue: 1500,
+            approvedCurrency: 'usd',
+            promoCodeId: null,
+            stage: 'auth_pending',
+            createdAt: Date.now(),
+            ...overrides,
+          }),
+        );
+      };
+
+      // 1. Tampered eventId or boost_type in URL -> rejected without calling applyAddon
+      writeBoostCtx();
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn();
+      mockActivatedRoute.snapshot.queryParamMap.get = vi.fn((key: string) => {
+        const map: Record<string, string> = {
+          boost_redirect: '1',
+          eventId: 'ev-2',
+          boost_type: 'main_banner',
+          payment_intent: 'pi_boost_3ds_ok',
+          payment_intent_client_secret: 'pi_boost_3ds_ok_secret_123',
+        };
+        return map[key] ?? null;
+      });
+      await (component as any).handleBoostRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.applyAddon).not.toHaveBeenCalled();
+
+      // 2. Amount mismatch -> rejected without calling applyAddon
+      writeBoostCtx({ approvedAmountDue: 1500 });
       stripeServiceSpy.retrievePaymentIntentStatus = vi.fn().mockResolvedValueOnce({
         id: 'pi_boost_3ds_ok',
         status: 'succeeded',
@@ -1340,19 +1380,59 @@ describe('PromotionsComponent', () => {
       mockActivatedRoute.snapshot.queryParamMap.get = vi.fn((key: string) => {
         const map: Record<string, string> = {
           boost_redirect: '1',
-          eventId: 'ev-1',
-          boost_type: 'whats_hot',
           payment_intent: 'pi_boost_3ds_ok',
           payment_intent_client_secret: 'pi_boost_3ds_ok_secret_123',
-          redirect_status: 'succeeded',
         };
         return map[key] ?? null;
       });
-
       await (component as any).handleBoostRedirectIfPresent();
-      expect(stripeServiceSpy.retrievePaymentIntentStatus).toHaveBeenCalledWith('pi_boost_3ds_ok_secret_123');
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.applyAddon).not.toHaveBeenCalled();
+
+      // 3. Payment verified -> applyAddon transiently fails -> enters activation_pending (not marked completed) -> browser refresh recovers
+      writeBoostCtx({ approvedAmountDue: 1500 });
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn().mockResolvedValueOnce({
+        id: 'pi_boost_3ds_ok',
+        status: 'succeeded',
+        amount: 1500,
+        currency: 'usd',
+      });
+      stripeServiceSpy.applyAddon.mockRejectedValueOnce(new Error('Temporary gateway error'));
+      await (component as any).handleBoostRedirectIfPresent();
+      expect(component.hasActivationPending()).toBe(true);
+      expect(JSON.parse(sessionStorage.getItem('vamo_boost_3ds_ctx')!).stage).toBe('activation_pending');
+
+      // Browser refresh with clean URL (no query params) resumes activation and completes
+      mockActivatedRoute.snapshot.queryParamMap.get = vi.fn(() => null);
+      stripeServiceSpy.applyAddon.mockResolvedValueOnce({ success: true });
+      await (component as any).handleBoostRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('completed');
       expect(stripeServiceSpy.applyAddon).toHaveBeenCalledWith('whats_hot', undefined, 'ev-1', undefined);
       expect(component.successMessage()).toContain('successfully applied');
+      expect(sessionStorage.getItem('vamo_boost_3ds_ctx')).toBeNull();
+
+      // 4. Unverified free promotional activation (approved $0 promo, backend returns chargeable PI instead of { free: true }) -> blocked before charging saved card
+      await component.onEventSelected('ev-1');
+      component.togglePlacement('main_banner');
+      component.selectSavedCard(mockSavedCards[0]);
+      stripeServiceSpy.validatePromoCode = vi.fn().mockResolvedValueOnce({
+        valid: true,
+        promoCodeId: 'promo_free_banner_100',
+        name: 'FREEBANNER',
+        percentOff: 100,
+      });
+      component.onCouponCodeChange('FREEBANNER');
+      await component.applyPromoCode();
+      stripeServiceSpy.createAddonPayment.mockResolvedValueOnce({
+        clientSecret: 'pi_chargeable_secret_1',
+        paymentIntentId: 'pi_chargeable_1',
+      });
+      stripeServiceSpy.confirmWithSavedMethod.mockClear();
+      stripeServiceSpy.applyAddon.mockClear();
+      await component.proceedToPayment();
+      expect(stripeServiceSpy.confirmWithSavedMethod).not.toHaveBeenCalled();
+      expect(stripeServiceSpy.applyAddon).not.toHaveBeenCalled();
+      expect(component.errorMessage()).toContain('approved a free ($0) promotion');
     });
   });
 });

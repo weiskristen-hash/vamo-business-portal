@@ -1653,8 +1653,12 @@ export const enTranslations: Record<string, any> = {
       "SUBSCRIPTION_CARD_CONSENT_DISTINCTION_NOTE": "Your subscription renewal payment method must remain stored for recurring billing even if you leave optional future one-time purchase saving unchecked. Any Stripe Link autofill option in the payment form is separate from VAMO’s optional future-purchase authorization.",
       "WARN_SUBSCRIPTION_CARD_NOT_VERIFIED": "Your subscription is active, but we couldn’t verify your saved renewal card yet. Please check your Payment methods section below.",
       "REDIRECT_VERIFYING": "Verifying your payment authentication with Stripe…",
-      "ERROR_3DS_FAILED": "Bank authentication was not completed or failed. Your card was not charged — please try again or use another card.",
+      "REDIRECT_ACTIVATION_PENDING_TITLE": "Payment Verified — Activation Pending",
+      "REDIRECT_ACTIVATION_PENDING": "Your payment was verified, and your subscription activation is still being confirmed. Please do not submit payment again — refresh billing shortly to check your updated plan.",
+      "ERROR_3DS_FAILED": "Bank authentication was not completed or failed. Please try again or use another card.",
       "ERROR_3DS_CANCELED": "Authentication was canceled before completion. Your subscription has not been activated.",
+      "ERROR_3DS_STATUS_UNKNOWN": "We couldn’t confirm your bank authentication or payment status right now. Please refresh billing to check your account before attempting another payment.",
+      "ERROR_REDIRECT_VERIFICATION_MISMATCH": "We couldn’t verify this payment return against your active checkout session. Please refresh billing to review your current account status before making another payment.",
       "ERROR_EXISTING_SUBSCRIPTION_DETECTED": "An existing subscription is already associated with this account in Stripe (for example, past-due or trialing). Please refresh billing or contact VAMO support before starting a new checkout.",
       "ADDON_SINGLE_POST_FREE_BTN": "Activate Free Extra Post",
       "ADDON_ORIGINAL_PRICE": "Original price",
@@ -1758,7 +1762,11 @@ export const enTranslations: Record<string, any> = {
       "SUMMARY_DISCOUNT": "Discount:",
       "ACTIVATE_FREE_BTN": "Activate Free Placement",
       "REDIRECT_VERIFYING": "Verifying your payment authentication with Stripe…",
-      "ERROR_3DS_FAILED": "Bank authentication failed or was canceled. Your placement was not activated — please try again."
+      "ERROR_3DS_FAILED": "Bank authentication was not completed or failed. Your placement has not been activated — please try again.",
+      "ERROR_3DS_CANCELED": "Authentication was canceled before completion. Your placement has not been activated.",
+      "ERROR_3DS_STATUS_UNKNOWN": "We couldn’t confirm your payment status right now. Please refresh this page to check your placements before submitting another payment.",
+      "ERROR_3DS_VERIFICATION_MISMATCH": "We couldn’t verify this payment return against your selected promotion checkout. Please refresh this page to check your placements before trying again.",
+      "ERROR_UNEXPECTED_CHARGE_FOR_FREE": "Checkout stopped for your protection: You approved a free ($0) promotion, but a chargeable payment was generated. Your card was not charged."
     },
     "PLACEHOLDER": {
       "BADGE_DEVELOPMENT": "Under Active Development",

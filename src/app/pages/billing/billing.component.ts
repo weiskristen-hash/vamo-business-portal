@@ -63,6 +63,23 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
     <button type="button" class="alert-close" (click)="successMessage.set(null); activeSuccessPayload.set(null)" [attr.aria-label]="'PORTAL.BILLING.DISMISS' | translate">✕</button>
   </div>
 
+  <div *ngIf="subscriptionActivationPending()" class="alert alert-warning subscription-activation-pending-banner" data-testid="subscription-activation-pending-banner" role="status">
+    <span class="alert-icon">⏳</span>
+    <div class="alert-text">
+      <strong>{{ 'PORTAL.BILLING.REDIRECT_ACTIVATION_PENDING_TITLE' | translate }}</strong>
+      <p style="margin: 0.25rem 0 0;">{{ 'PORTAL.BILLING.REDIRECT_ACTIVATION_PENDING' | translate }}</p>
+    </div>
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      data-testid="refresh-pending-subscription-btn"
+      [disabled]="isLoading() || redirectVerifying()"
+      (click)="refreshBilling()"
+    >
+      {{ 'PORTAL.BILLING.BTN_REFRESH_BILLING' | translate }}
+    </button>
+  </div>
+
   <div *ngIf="subscriptionCardPersistenceWarning()" class="alert alert-warning" data-testid="subscription-card-persistence-warning" role="status">
     <span class="alert-icon">⚠️</span>
     <span class="alert-text">{{ subscriptionCardPersistenceWarning() }}</span>
@@ -3290,6 +3307,10 @@ export class BillingComponent implements OnInit, OnDestroy {
   // Inline Payment Element (Subscription Checkout)
   clientSecret = signal<string | null>(null);
   pendingSetupIntentId = signal<string | null>(null);
+  pendingPaymentIntentId = signal<string | null>(null);
+  pendingSubscriptionId = signal<string | null>(null);
+  subscriptionActivationPending = signal(false);
+  redirectRecoveryState = signal<'idle' | 'auth_pending' | 'payment_verified' | 'activation_pending' | 'completed' | 'verification_failed'>('idle');
   setupConfirmed = signal(false);
   stripeReady = signal(false);
   paymentActive = signal(false);
@@ -3331,6 +3352,7 @@ export class BillingComponent implements OnInit, OnDestroy {
   addonCouponLoading = signal(false);
   addonCouponError = signal<string | null>(null);
   redirectVerifying = signal(false);
+  private redirectRecoveryInFlight = false;
   private processedRedirectIds = new Set<string>();
 
   private stripeInstance: Stripe | null = null;
@@ -4413,6 +4435,7 @@ export class BillingComponent implements OnInit, OnDestroy {
   canProceedToVerifiedCheckout(): boolean {
     const plan = this.selectedPlan();
     if (!plan) return false;
+    if (this.subscriptionActivationPending()) return false;
     if (this.isProcessingPayment() || this.previewLoading() || this.couponLoading()) return false;
     if (this.plans().length === 0) return false;
     // Failure B protection: block checkout whenever a coupon code is entered/prefilled but not verified and applied
@@ -4829,7 +4852,7 @@ export class BillingComponent implements OnInit, OnDestroy {
   }
 
   async proceedToPayment(): Promise<void> {
-    if (this.paymentSubmissionInFlight || this.isProcessingPayment()) return;
+    if (this.paymentSubmissionInFlight || this.isProcessingPayment() || this.subscriptionActivationPending()) return;
     const plan = this.selectedPlan();
     const user = this.authService.currentUser;
     if (!plan || !user?.email) return;
@@ -4929,6 +4952,18 @@ export class BillingComponent implements OnInit, OnDestroy {
               : null))
         : null;
 
+      const resolvedPaymentIntentId = !result.requiresSetup
+        ? ((result as any).paymentIntentId ??
+            (result.clientSecret?.startsWith('pi_') && result.clientSecret.includes('_secret_')
+              ? result.clientSecret.split('_secret_')[0]
+              : null))
+        : null;
+      this.pendingSubscriptionId.set(
+        typeof result.subscriptionId === 'string' && result.subscriptionId.trim().startsWith('sub_')
+          ? result.subscriptionId.trim()
+          : null,
+      );
+
       if (result.requiresSetup) {
         if (
           !result.clientSecret ||
@@ -4941,9 +4976,11 @@ export class BillingComponent implements OnInit, OnDestroy {
           return;
         }
         this.pendingSetupIntentId.set(resolvedSetupIntentId);
+        this.pendingPaymentIntentId.set(null);
         this.setupConfirmed.set(false);
       } else {
         this.pendingSetupIntentId.set(null);
+        this.pendingPaymentIntentId.set(resolvedPaymentIntentId);
         this.setupConfirmed.set(false);
       }
 
@@ -5103,6 +5140,8 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.preparedSessionSignature = null;
     this.clientSecret.set(null);
     this.pendingSetupIntentId.set(null);
+    this.pendingPaymentIntentId.set(null);
+    this.pendingSubscriptionId.set(null);
     this.setupConfirmed.set(false);
     this.stripeInstance = null;
     this.stripeElements = null;
@@ -5286,6 +5325,18 @@ export class BillingComponent implements OnInit, OnDestroy {
             : null))
       : null;
 
+    const resolvedPaymentIntentId = !result.requiresSetup
+      ? ((result as any).paymentIntentId ??
+          (result.clientSecret?.startsWith('pi_') && result.clientSecret.includes('_secret_')
+            ? result.clientSecret.split('_secret_')[0]
+            : null))
+      : null;
+    this.pendingSubscriptionId.set(
+      typeof result.subscriptionId === 'string' && result.subscriptionId.trim().startsWith('sub_')
+        ? result.subscriptionId.trim()
+        : null,
+    );
+
     if (result.requiresSetup) {
       if (
         !result.clientSecret ||
@@ -5298,9 +5349,11 @@ export class BillingComponent implements OnInit, OnDestroy {
         return false;
       }
       this.pendingSetupIntentId.set(resolvedSetupIntentId);
+      this.pendingPaymentIntentId.set(null);
       this.setupConfirmed.set(false);
     } else {
       this.pendingSetupIntentId.set(null);
+      this.pendingPaymentIntentId.set(resolvedPaymentIntentId);
       this.setupConfirmed.set(false);
     }
 
@@ -5334,7 +5387,7 @@ export class BillingComponent implements OnInit, OnDestroy {
   }
 
   async confirmPayment(): Promise<void> {
-    if (this.paymentSubmissionInFlight || this.isProcessingPayment()) return;
+    if (this.paymentSubmissionInFlight || this.isProcessingPayment() || this.subscriptionActivationPending()) return;
     if (this.subscription() !== null) return;
     if (this.plans().length === 0) {
       this.setTranslatedError('PORTAL.BILLING.EMPTY_PLANS');
@@ -5588,6 +5641,8 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.clearPaymentFormError();
     this.clientSecret.set(null);
     this.pendingSetupIntentId.set(null);
+    this.pendingPaymentIntentId.set(null);
+    this.pendingSubscriptionId.set(null);
     this.setupConfirmed.set(false);
     this.paymentRequiresSetup.set(false);
     this.stripeReady.set(false);
@@ -5599,7 +5654,10 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.stripeService.cleanup();
   }
 
-  private async finalizeSubscriptionSuccess(plan: StripePlan): Promise<void> {
+  private async finalizeSubscriptionSuccess(
+    plan: StripePlan,
+    options?: { skipSubscriptionReload?: boolean; strictTierSync?: boolean },
+  ): Promise<boolean> {
     this.paymentActive.set(false);
     this.deferredElementMounted.set(false);
     this.checkoutPreparing.set(false);
@@ -5608,6 +5666,8 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.preparedSessionSignature = null;
     this.clientSecret.set(null);
     this.pendingSetupIntentId.set(null);
+    this.pendingPaymentIntentId.set(null);
+    this.pendingSubscriptionId.set(null);
     this.setupConfirmed.set(false);
     this.paymentRequiresSetup.set(false);
     this.stripeReady.set(false);
@@ -5623,7 +5683,9 @@ export class BillingComponent implements OnInit, OnDestroy {
     // Reload authoritative state before updating tier or navigating back to draft
     const user = this.authService.currentUser;
     if (user?.email) {
-      await this.loadSubscription(user.email);
+      if (!options?.skipSubscriptionReload) {
+        await this.loadSubscription(user.email);
+      }
       await this.loadBillingHistory();
       await this.loadSavedMethods();
     }
@@ -5632,7 +5694,7 @@ export class BillingComponent implements OnInit, OnDestroy {
       !this.subscriptionLoadError() && ['active', 'trialing'].includes(this.subscription()?.status ?? '');
     if (!isSubscriptionActive) {
       this.setTranslatedError('PORTAL.BILLING.ERROR_PAYMENT_PENDING');
-      return;
+      return false;
     }
 
     // Verify payment-method persistence and default renewal assignment via Directus/Stripe contract.
@@ -5663,7 +5725,12 @@ export class BillingComponent implements OnInit, OnDestroy {
       }
     }
 
-    await this.stripeService.setProviderTier(plan.tier).catch(() => {});
+    if (options?.strictTierSync) {
+      await this.stripeService.setProviderTier(plan.tier);
+    } else {
+      await this.stripeService.setProviderTier(plan.tier).catch(() => {});
+    }
+    this.subscriptionActivationPending.set(false);
     this.selectedPlan.set(null);
     this.selectedSavedMethod.set(null);
     this.showChangePlanSection.set(false);
@@ -5685,6 +5752,7 @@ export class BillingComponent implements OnInit, OnDestroy {
     if (this.returnEventId && isSubscriptionActive) {
       await this.returnToDraft();
     }
+    return true;
   }
 
   // ─── Upgrade & Downgrade (Change Plan) ────────────────────────────
@@ -6509,10 +6577,15 @@ export class BillingComponent implements OnInit, OnDestroy {
     try {
       await Promise.all([
         this.loadSubscription(user.email),
+        this.loadPlans(),
         this.loadAddonPrices(),
         this.loadBillingHistory(),
         this.loadSavedMethods(),
       ]);
+
+      if (this.hasPendingRedirectContextForReconciliation()) {
+        await this.handleCheckoutRedirectIfPresent();
+      }
 
       const pendingTarget = this.pendingPlanChangeTarget();
       if (pendingTarget) {
@@ -6764,12 +6837,16 @@ export class BillingComponent implements OnInit, OnDestroy {
   getAddonDiscountAmount(addon: StripeAddonPlan): number {
     const promo = this.addonPromoResult();
     if (!promo?.valid || !addon || addon.amount <= 0) return 0;
+    if (typeof promo.promoCodeId !== 'string' || !/^promo_[A-Za-z0-9_]+$/.test(promo.promoCodeId.trim())) {
+      return 0;
+    }
     if (typeof promo.percentOff === 'number' && promo.percentOff > 0) {
-      return promo.percentOff >= 100
-        ? addon.amount
-        : Math.min(addon.amount, Math.round(addon.amount * (promo.percentOff / 100)));
+      const finalAmount = Math.round(addon.amount * (1 - promo.percentOff / 100));
+      return Math.max(0, Math.min(addon.amount, addon.amount - finalAmount));
     }
     if (typeof promo.amountOff === 'number' && promo.amountOff > 0) {
+      const addonCurrency = (addon.currency || 'usd').toLowerCase();
+      if (promo.currency && promo.currency.toLowerCase() !== addonCurrency) return 0;
       return Math.min(addon.amount, Math.round(promo.amountOff));
     }
     return 0;
@@ -6814,11 +6891,27 @@ export class BillingComponent implements OnInit, OnDestroy {
       const res = addon?.id
         ? await this.stripeService.validatePromoCode(code, addon.id)
         : await this.stripeService.validatePromoCode(code);
-      if (res?.valid) {
+      const cleanPromoId = typeof res?.promoCodeId === 'string' ? res.promoCodeId.trim() : '';
+      const addonCurrency = (addon?.currency || 'usd').toLowerCase();
+      const hasCurrencyMismatch = Boolean(
+        res?.amountOff && res?.currency && res.currency.toLowerCase() !== addonCurrency,
+      );
+      const hasDiscountEvidence = Boolean(
+        (typeof res?.percentOff === 'number' && res.percentOff > 0) ||
+          (typeof res?.amountOff === 'number' && res.amountOff > 0),
+      );
+      if (res?.valid && /^promo_[A-Za-z0-9_]+$/.test(cleanPromoId) && hasDiscountEvidence && !hasCurrencyMismatch) {
         this.addonPromoResult.set({
           ...res,
+          promoCodeId: cleanPromoId,
           name: res.name ?? code,
         });
+      } else if (res?.valid) {
+        this.addonCouponError.set(
+          hasCurrencyMismatch
+            ? this.i18n.t('PORTAL.BILLING.COUPON_NOT_APPLICABLE')
+            : this.i18n.t('PORTAL.BILLING.COUPON_ERROR'),
+        );
       } else {
         const errCode = res?.code ?? res?.error ?? null;
         this.addonCouponError.set(this.i18n.t(this.couponErrorKey(errCode)));
@@ -6873,15 +6966,35 @@ export class BillingComponent implements OnInit, OnDestroy {
 
       if (!clientSecret) {
         const providerId = this.authService.currentUser?.provider_link?.id;
-        const promoCodeId = this.addonPromoResult()?.valid
-          ? this.addonPromoResult()?.promoCodeId
-          : undefined;
+        const activeAddonPromo = this.addonPromoResult();
+        const expectedAddonAmount = this.getEffectiveAddonAmount(addon);
+        if (activeAddonPromo?.valid && (!activeAddonPromo.promoCodeId || !/^promo_[A-Za-z0-9_]+$/.test(activeAddonPromo.promoCodeId))) {
+          this.addonPromoResult.set(null);
+          this.setTranslatedAddonError('PORTAL.BILLING.COUPON_ERROR');
+          return;
+        }
+        const promoCodeId = activeAddonPromo?.valid ? activeAddonPromo.promoCodeId : undefined;
         const res = promoCodeId
           ? await this.stripeService.createAddonPayment(addon.id, 'single_post', providerId, undefined, undefined, promoCodeId)
           : await this.stripeService.createAddonPayment(addon.id, 'single_post', providerId);
 
-        // Path 1: Free add-on activation ({ free: true })
+        // Hard stop: customer approved a $0.00 promotional add-on, so never proceed with a chargeable PaymentIntent
+        if (activeAddonPromo?.valid && expectedAddonAmount === 0 && res?.free !== true) {
+          this.addonPromoResult.set(null);
+          this.setTranslatedAddonError('PORTAL.BILLING.ERROR_UNEXPECTED_CHARGE_FOR_FREE');
+          return;
+        }
+
+        // Path 1: Free add-on activation ({ free: true }) verified by backend
         if (res?.free === true) {
+          if (
+            res.clientSecret ||
+            res.paymentIntentId ||
+            (activeAddonPromo !== null && (!promoCodeId || expectedAddonAmount !== 0))
+          ) {
+            this.setTranslatedAddonError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
+            return;
+          }
           this.addonPaymentConfirmed.set(true);
           await this.applyAndFinalizeSinglePostAddon();
           return;
@@ -7119,7 +7232,12 @@ export class BillingComponent implements OnInit, OnDestroy {
   }): Promise<void> {
     try {
       await this.stripeService.applyAddon('single_post');
-    } catch {
+    } catch (applyErr: any) {
+      const errMsg = String(applyErr?.message || applyErr?.code || '');
+      if (errMsg.includes('ADDON_ALREADY_APPLIED')) {
+        await this.finalizeAddonSuccess(cardConsentContext);
+        return;
+      }
       // Payment succeeded in Stripe, but Directus entitlement flow failed.
       // Never allow re-charging the customer; surface a pending-activation message instead.
       this.addonActivationPending.set(true);
@@ -7602,60 +7720,113 @@ export class BillingComponent implements OnInit, OnDestroy {
   private static readonly CHECKOUT_3DS_CTX_KEY = 'vamo_billing_3ds_ctx';
   private static readonly PROCESSED_3DS_KEY = 'vamo_processed_3ds_intents';
 
+  private readStoredRedirectContext(): any | null {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(BillingComponent.CHECKOUT_3DS_CTX_KEY);
+        return raw ? JSON.parse(raw) : null;
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+    return null;
+  }
+
+  private writeStoredRedirectContext(ctx: Record<string, any>): void {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(BillingComponent.CHECKOUT_3DS_CTX_KEY, JSON.stringify(ctx));
+      }
+    } catch {
+      // Ignore sessionStorage write errors
+    }
+  }
+
+  private removeStoredRedirectContext(): void {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(BillingComponent.CHECKOUT_3DS_CTX_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private hasPendingRedirectContextForReconciliation(): boolean {
+    const ctx = this.readStoredRedirectContext();
+    return Boolean(
+      ctx && (ctx.stage === 'payment_verified' || ctx.stage === 'activation_pending'),
+    );
+  }
+
   private buildSubscriptionCheckoutReturnUrl(
     plan: StripePlan | null,
     preview: CheckoutPreviewResult | null,
     requiresSetup: boolean,
     setupIntentId: string | null,
   ): string {
-    try {
-      if (typeof sessionStorage !== 'undefined' && plan) {
-        sessionStorage.setItem(
-          BillingComponent.CHECKOUT_3DS_CTX_KEY,
-          JSON.stringify({
-            kind: 'subscription',
-            priceId: plan.id,
-            planName: plan.name,
-            requiresSetup,
-            setupIntentId: setupIntentId ?? null,
-            approvedAmountDue: preview?.amountDueToday ?? null,
-            currency: preview?.currency ?? plan.currency ?? 'usd',
-            promoCodeId: preview?.promoCodeId ?? null,
-            createdAt: Date.now(),
-          }),
-        );
-      }
-    } catch {
-      // Ignore sessionStorage write errors in restricted browsing contexts
+    const user = this.authService.currentUser;
+    const activeSecret = this.clientSecret();
+    const resolvedPiId = !requiresSetup
+      ? (this.pendingPaymentIntentId() ??
+          (activeSecret?.startsWith('pi_') && activeSecret.includes('_secret_')
+            ? activeSecret.split('_secret_')[0]
+            : null))
+      : null;
+    if (plan && user?.id && user?.email) {
+      this.writeStoredRedirectContext({
+        kind: 'subscription',
+        userId: user.id,
+        providerId: user.provider_link?.id ?? null,
+        email: user.email,
+        priceId: plan.id,
+        expectedPaymentIntentId: resolvedPiId,
+        expectedSetupIntentId: requiresSetup ? (setupIntentId ?? null) : null,
+        expectedSubscriptionId: this.pendingSubscriptionId() ?? null,
+        requiresSetup,
+        approvedAmountDue: typeof preview?.amountDueToday === 'number' ? preview.amountDueToday : plan.amount,
+        approvedCurrency: (preview?.currency || plan.currency || 'usd').toLowerCase(),
+        promoCodeId: preview?.promoCodeId ?? null,
+        stage: 'auth_pending',
+        createdAt: Date.now(),
+      });
     }
     if (typeof this.stripeService.buildPortalReturnUrl === 'function') {
       return this.stripeService.buildPortalReturnUrl('/app/billing', {
         checkout_redirect: '1',
-        plan: plan?.id ?? null,
       });
     }
     const origin =
       typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
         ? window.location.origin
         : 'https://business.vamo-app.com';
-    const q = plan?.id ? `?checkout_redirect=1&plan=${encodeURIComponent(plan.id)}` : '?checkout_redirect=1';
-    return `${origin}/app/billing${q}`;
+    return `${origin}/app/billing?checkout_redirect=1`;
   }
 
   private buildAddonCheckoutReturnUrl(): string {
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem(
-          BillingComponent.CHECKOUT_3DS_CTX_KEY,
-          JSON.stringify({
-            kind: 'single_post',
-            priceId: this.singlePostPrice()?.id ?? null,
-            createdAt: Date.now(),
-          }),
-        );
-      }
-    } catch {
-      // Ignore sessionStorage write errors
+    const user = this.authService.currentUser;
+    const addon = this.singlePostPrice();
+    const secret = this.addonClientSecret();
+    const resolvedPiId =
+      this.addonPaymentIntentId() ??
+      (secret?.startsWith('pi_') && secret.includes('_secret_') ? secret.split('_secret_')[0] : null);
+    if (addon && user?.id && user?.email) {
+      this.writeStoredRedirectContext({
+        kind: 'single_post',
+        userId: user.id,
+        providerId: user.provider_link?.id ?? null,
+        email: user.email,
+        priceId: addon.id,
+        expectedPaymentIntentId: resolvedPiId,
+        expectedSetupIntentId: null,
+        expectedSubscriptionId: null,
+        requiresSetup: false,
+        approvedAmountDue: this.getEffectiveAddonAmount(addon),
+        approvedCurrency: (addon.currency || 'usd').toLowerCase(),
+        promoCodeId: this.addonPromoResult()?.valid ? (this.addonPromoResult()?.promoCodeId ?? null) : null,
+        stage: 'auth_pending',
+        createdAt: Date.now(),
+      });
     }
     if (typeof this.stripeService.buildPortalReturnUrl === 'function') {
       return this.stripeService.buildPortalReturnUrl('/app/billing', { addon_redirect: 'single_post' });
@@ -7764,13 +7935,14 @@ export class BillingComponent implements OnInit, OnDestroy {
     if (this.hasProcessedRedirectIntent(`card_setup:${setupIntentParam}`)) {
       return;
     }
-    this.markRedirectIntentProcessed(`card_setup:${setupIntentParam}`);
-
-    const shouldSetRenewal = useForRenewalsParam === '1' || useForRenewalsParam === 'true';
-    await this.completeVerifiedCardSetup(setupIntentParam, shouldSetRenewal, false);
+    await this.completeVerifiedCardSetup(setupIntentParam, useForRenewalsParam === '1' || useForRenewalsParam === 'true', false);
+    if (!this.errorMessage()) {
+      this.markRedirectIntentProcessed(`card_setup:${setupIntentParam}`);
+    }
   }
 
   private async handleCheckoutRedirectIfPresent(): Promise<void> {
+    if (this.redirectRecoveryInFlight) return;
     const queryParamMap = this.route.snapshot?.queryParamMap;
     const rawParams = (this.route.snapshot as any)?.queryParams ?? {};
     const cardSetupFlag = queryParamMap?.get('card_setup') ?? rawParams['card_setup'] ?? null;
@@ -7787,159 +7959,424 @@ export class BillingComponent implements OnInit, OnDestroy {
       queryParamMap?.get('setup_intent_client_secret') ?? rawParams['setup_intent_client_secret'] ?? null;
     const redirectStatus = queryParamMap?.get('redirect_status') ?? rawParams['redirect_status'] ?? null;
 
+    const hasRedirectUrlParams = Boolean(
+      checkoutRedirectFlag ||
+        addonRedirectFlag ||
+        paymentIntentParam ||
+        paymentIntentSecret ||
+        setupIntentSecret,
+    );
+
+    const storedCtx = this.readStoredRedirectContext();
+    const isResumingPendingRecovery = Boolean(
+      !hasRedirectUrlParams &&
+        storedCtx &&
+        (storedCtx.stage === 'payment_verified' || storedCtx.stage === 'activation_pending'),
+    );
+
+    if (!hasRedirectUrlParams && !isResumingPendingRecovery) {
+      return;
+    }
+
+    if (hasRedirectUrlParams) {
+      this.clearRedirectQueryParams([
+        'checkout_redirect',
+        'addon_redirect',
+        'plan',
+        'payment_intent',
+        'payment_intent_client_secret',
+        'setup_intent',
+        'setup_intent_client_secret',
+        'redirect_status',
+      ]);
+    }
+
+    // Require authoritative saved checkout context bound to the authenticated business/user
+    const user = this.authService.currentUser;
+    if (!storedCtx || typeof storedCtx !== 'object' || !user?.id || !user?.email) {
+      this.redirectRecoveryState.set('verification_failed');
+      this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+      return;
+    }
+
+    const currentProviderId = user.provider_link?.id ?? null;
     if (
-      !checkoutRedirectFlag &&
-      !addonRedirectFlag &&
-      !paymentIntentParam &&
-      !paymentIntentSecret &&
-      !setupIntentSecret
+      storedCtx.userId !== user.id ||
+      String(storedCtx.email || '').toLowerCase() !== user.email.toLowerCase() ||
+      (storedCtx.providerId ?? null) !== currentProviderId
     ) {
+      // Cross-user or cross-business redirect recovery attempt: fail closed without mutating other user state
+      this.redirectRecoveryState.set('verification_failed');
+      this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
       return;
     }
 
-    // Strip sensitive *_client_secret and callback query params immediately
-    this.clearRedirectQueryParams([
-      'checkout_redirect',
-      'addon_redirect',
-      'plan',
-      'payment_intent',
-      'payment_intent_client_secret',
-      'setup_intent',
-      'setup_intent_client_secret',
-      'redirect_status',
-    ]);
-
-    let storedCtx: any = null;
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        const raw = sessionStorage.getItem(BillingComponent.CHECKOUT_3DS_CTX_KEY);
-        storedCtx = raw ? JSON.parse(raw) : null;
-        sessionStorage.removeItem(BillingComponent.CHECKOUT_3DS_CTX_KEY);
-      }
-    } catch {
-      storedCtx = null;
-    }
-
-    if (redirectStatus === 'canceled') {
-      this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
-      return;
-    }
-    if (redirectStatus === 'failed') {
-      this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
+    // Reject tampered URL parameters (never allow URL params to override original checkout context)
+    if (
+      (planParam && planParam !== storedCtx.priceId) ||
+      (addonRedirectFlag && (addonRedirectFlag === 'single_post') !== (storedCtx.kind === 'single_post')) ||
+      (checkoutRedirectFlag && storedCtx.kind !== 'subscription')
+    ) {
+      this.redirectRecoveryState.set('verification_failed');
+      this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
       return;
     }
 
-    const targetPlanId = planParam ?? storedCtx?.priceId ?? null;
-    const matchedPlan =
-      (targetPlanId ? this.plans().find((p) => p.id === targetPlanId) : null) ??
-      (storedCtx?.planName
-        ? ({
-            id: targetPlanId || 'price_recovered',
-            name: storedCtx.planName,
-            description: '',
-            amount: 0,
-            currency: storedCtx.currency || 'usd',
-            interval: 'month',
-            tier: this.stripeService.tierFromProductName(storedCtx.planName) ?? 'starter',
-            maxPosts: 1,
-            features: [],
-          } as StripePlan)
-        : this.plans()[0] ?? null);
+    const expectedIntentKey = storedCtx.requiresSetup
+      ? `checkout_si:${storedCtx.expectedSetupIntentId ?? ''}`
+      : `${storedCtx.kind === 'single_post' ? 'addon_pi' : 'checkout_pi'}:${storedCtx.expectedPaymentIntentId ?? ''}`;
+    if (expectedIntentKey && this.hasProcessedRedirectIntent(expectedIntentKey)) {
+      this.redirectRecoveryState.set('completed');
+      this.removeStoredRedirectContext();
+      return;
+    }
 
+    this.redirectRecoveryInFlight = true;
     this.redirectVerifying.set(true);
     try {
-      // Case 1: SetupIntent redirect ($0 introductory subscription checkout)
-      if (setupIntentParam || setupIntentSecret) {
-        const resolvedSiId =
-          (typeof setupIntentParam === 'string' && setupIntentParam.startsWith('seti_') ? setupIntentParam : null) ??
-          (typeof setupIntentSecret === 'string' && setupIntentSecret.startsWith('seti_') && setupIntentSecret.includes('_secret_')
-            ? setupIntentSecret.split('_secret_')[0]
-            : null);
-        if (!resolvedSiId || !setupIntentSecret || typeof this.stripeService.retrieveSetupIntentStatus !== 'function') {
-          this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
-          return;
-        }
-        if (this.hasProcessedRedirectIntent(`checkout_si:${resolvedSiId}`)) {
-          return;
-        }
-        const siState = await this.stripeService.retrieveSetupIntentStatus(setupIntentSecret);
-        if (siState.error || siState.status !== 'succeeded') {
-          this.setTranslatedError(
-            siState.status === 'canceled'
-              ? 'PORTAL.BILLING.ERROR_3DS_CANCELED'
-              : 'PORTAL.BILLING.ERROR_3DS_FAILED',
-          );
-          return;
-        }
-        this.markRedirectIntentProcessed(`checkout_si:${resolvedSiId}`);
-        if (this.subscription() && ['active', 'trialing'].includes(String(this.subscription()?.status || '').toLowerCase())) {
-          if (matchedPlan) {
-            await this.finalizeSubscriptionSuccess(matchedPlan);
+      // ── STAGE 1: Verify Stripe Authentication & Authoritative Intent/Amount/Currency ──
+      if (!isResumingPendingRecovery && storedCtx.stage === 'auth_pending') {
+        if (storedCtx.requiresSetup) {
+          const expectedSiId = storedCtx.expectedSetupIntentId;
+          if (
+            storedCtx.kind !== 'subscription' ||
+            storedCtx.approvedAmountDue !== 0 ||
+            typeof expectedSiId !== 'string' ||
+            !expectedSiId.startsWith('seti_') ||
+            paymentIntentParam ||
+            paymentIntentSecret
+          ) {
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+            return;
           }
-          return;
+
+          const callbackSiId =
+            (typeof setupIntentParam === 'string' && setupIntentParam.trim() ? setupIntentParam.trim() : null) ??
+            (typeof setupIntentSecret === 'string' && setupIntentSecret.includes('_secret_')
+              ? setupIntentSecret.split('_secret_')[0]
+              : null);
+          const secretMatchesExpected = Boolean(
+            typeof setupIntentSecret === 'string' && setupIntentSecret.startsWith(`${expectedSiId}_secret_`),
+          );
+          if (!callbackSiId || callbackSiId !== expectedSiId || (setupIntentSecret && !secretMatchesExpected)) {
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+            return;
+          }
+
+          if (!setupIntentSecret) {
+            if (redirectStatus === 'canceled') {
+              this.removeStoredRedirectContext();
+              this.redirectRecoveryState.set('verification_failed');
+              this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
+              return;
+            }
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+
+          if (typeof this.stripeService.retrieveSetupIntentStatus !== 'function') {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+
+          let siState: Awaited<ReturnType<StripeService['retrieveSetupIntentStatus']>>;
+          try {
+            siState = await this.stripeService.retrieveSetupIntentStatus(setupIntentSecret);
+          } catch {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+
+          if (siState.error || !siState.status) {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+          if (siState.id && siState.id !== expectedSiId) {
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+            return;
+          }
+          if (siState.status === 'processing') {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_PAYMENT_PENDING');
+            return;
+          }
+          if (siState.status === 'canceled') {
+            this.removeStoredRedirectContext();
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
+            return;
+          }
+          if (siState.status !== 'succeeded') {
+            this.removeStoredRedirectContext();
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
+            return;
+          }
+
+          storedCtx.stage = 'payment_verified';
+          this.writeStoredRedirectContext(storedCtx);
+          this.redirectRecoveryState.set('payment_verified');
+        } else {
+          const expectedPiId = storedCtx.expectedPaymentIntentId;
+          if (
+            typeof expectedPiId !== 'string' ||
+            !expectedPiId.startsWith('pi_') ||
+            typeof storedCtx.approvedAmountDue !== 'number' ||
+            typeof storedCtx.approvedCurrency !== 'string' ||
+            setupIntentParam ||
+            setupIntentSecret
+          ) {
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+            return;
+          }
+
+          const callbackPiId =
+            (typeof paymentIntentParam === 'string' && paymentIntentParam.trim() ? paymentIntentParam.trim() : null) ??
+            (typeof paymentIntentSecret === 'string' && paymentIntentSecret.includes('_secret_')
+              ? paymentIntentSecret.split('_secret_')[0]
+              : null);
+          const secretMatchesExpected = Boolean(
+            typeof paymentIntentSecret === 'string' && paymentIntentSecret.startsWith(`${expectedPiId}_secret_`),
+          );
+          if (!callbackPiId || callbackPiId !== expectedPiId || (paymentIntentSecret && !secretMatchesExpected)) {
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+            return;
+          }
+
+          if (!paymentIntentSecret) {
+            if (redirectStatus === 'canceled') {
+              this.removeStoredRedirectContext();
+              this.redirectRecoveryState.set('verification_failed');
+              this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
+              return;
+            }
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+
+          if (typeof this.stripeService.retrievePaymentIntentStatus !== 'function') {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+
+          let piState: Awaited<ReturnType<StripeService['retrievePaymentIntentStatus']>>;
+          try {
+            piState = await this.stripeService.retrievePaymentIntentStatus(paymentIntentSecret);
+          } catch {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+
+          if (piState.error || !piState.status) {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_STATUS_UNKNOWN');
+            return;
+          }
+          if (piState.id && piState.id !== expectedPiId) {
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+            return;
+          }
+          if (piState.status === 'processing') {
+            this.redirectRecoveryState.set('auth_pending');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_PAYMENT_PENDING');
+            return;
+          }
+          if (piState.status === 'canceled') {
+            this.removeStoredRedirectContext();
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
+            return;
+          }
+          if (piState.status !== 'succeeded') {
+            this.removeStoredRedirectContext();
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
+            return;
+          }
+
+          // Enforce authoritative payment amount and currency match against approved checkout
+          if (
+            typeof piState.amount !== 'number' ||
+            piState.amount !== storedCtx.approvedAmountDue ||
+            typeof piState.currency !== 'string' ||
+            piState.currency.toLowerCase() !== storedCtx.approvedCurrency.toLowerCase()
+          ) {
+            this.removeStoredRedirectContext();
+            this.redirectRecoveryState.set('verification_failed');
+            this.checkoutVerificationStatus.set('mismatch_blocked');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+            return;
+          }
+
+          storedCtx.stage = 'payment_verified';
+          this.writeStoredRedirectContext(storedCtx);
+          this.redirectRecoveryState.set('payment_verified');
         }
-        await this.completeSubscriptionFromConfirmedSetup(resolvedSiId, matchedPlan, null);
+      }
+
+      if (storedCtx.stage !== 'payment_verified' && storedCtx.stage !== 'activation_pending') {
+        this.redirectRecoveryState.set('verification_failed');
+        this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
         return;
       }
 
-      // Case 2: PaymentIntent redirect (paid subscription or single-post add-on)
-      if (paymentIntentParam || paymentIntentSecret) {
-        const resolvedPiId =
-          (typeof paymentIntentParam === 'string' && paymentIntentParam.startsWith('pi_') ? paymentIntentParam : null) ??
-          (typeof paymentIntentSecret === 'string' && paymentIntentSecret.startsWith('pi_') && paymentIntentSecret.includes('_secret_')
-            ? paymentIntentSecret.split('_secret_')[0]
-            : null);
-        if (!resolvedPiId || !paymentIntentSecret || typeof this.stripeService.retrievePaymentIntentStatus !== 'function') {
-          this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
+      // ── STAGE 2: Reconcile Backend State & Activate Bound Purchase ──
+      if (storedCtx.kind === 'single_post') {
+        if (!currentProviderId || currentProviderId !== storedCtx.providerId) {
+          this.redirectRecoveryState.set('verification_failed');
+          this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
           return;
         }
-        if (this.hasProcessedRedirectIntent(`checkout_pi:${resolvedPiId}`)) {
-          return;
+        this.addonPaymentConfirmed.set(true);
+        storedCtx.stage = 'activation_pending';
+        this.writeStoredRedirectContext(storedCtx);
+        this.redirectRecoveryState.set('activation_pending');
+
+        await this.applyAndFinalizeSinglePostAddon();
+        if (this.addonPurchaseSuccess() && !this.addonActivationPending()) {
+          this.markRedirectIntentProcessed(expectedIntentKey);
+          this.removeStoredRedirectContext();
+          this.redirectRecoveryState.set('completed');
         }
-        const piState = await this.stripeService.retrievePaymentIntentStatus(paymentIntentSecret);
-        if (piState.error || !piState.status) {
-          this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
-          return;
-        }
-        if (piState.status === 'processing') {
-          this.setTranslatedError('PORTAL.BILLING.ERROR_PAYMENT_PENDING');
-          return;
-        }
-        if (piState.status === 'canceled') {
-          this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
-          return;
-        }
-        if (piState.status !== 'succeeded') {
-          this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
+        return;
+      }
+
+      // Subscription recovery: ensure catalog plans are available
+      if (this.plans().length === 0) {
+        await this.loadPlans();
+      }
+
+      if (storedCtx.requiresSetup) {
+        await this.loadSubscription(user.email);
+        if (this.subscriptionLoadError()) {
+          this.subscriptionActivationPending.set(true);
+          storedCtx.stage = 'activation_pending';
+          this.writeStoredRedirectContext(storedCtx);
+          this.redirectRecoveryState.set('activation_pending');
           return;
         }
 
-        this.markRedirectIntentProcessed(`checkout_pi:${resolvedPiId}`);
-        const isAddon = addonRedirectFlag === 'single_post' || storedCtx?.kind === 'single_post';
-        if (isAddon) {
-          this.addonPaymentConfirmed.set(true);
-          await this.applyAndFinalizeSinglePostAddon();
-          return;
-        }
+        const preSub = this.subscription();
+        if (preSub) {
+          // Only proceed if the active subscription IS the subscription created from this SetupIntent
+          const matchesCreatedSub = Boolean(
+            storedCtx.expectedSubscriptionId &&
+              preSub.subscriptionId === storedCtx.expectedSubscriptionId &&
+              preSub.plan?.priceId === storedCtx.priceId,
+          );
+          if (!matchesCreatedSub) {
+            this.removeStoredRedirectContext();
+            this.subscriptionActivationPending.set(false);
+            this.redirectRecoveryState.set('verification_failed');
+            this.setTranslatedError('PORTAL.BILLING.ERROR_EXISTING_SUBSCRIPTION_DETECTED');
+            return;
+          }
+        } else {
+          if (typeof this.stripeService.createSubscriptionFromSetup !== 'function') {
+            this.subscriptionActivationPending.set(true);
+            storedCtx.stage = 'activation_pending';
+            this.writeStoredRedirectContext(storedCtx);
+            this.redirectRecoveryState.set('activation_pending');
+            return;
+          }
+          this.subscriptionActivationPending.set(true);
+          storedCtx.stage = 'activation_pending';
+          this.writeStoredRedirectContext(storedCtx);
+          this.redirectRecoveryState.set('activation_pending');
 
-        const user = this.authService.currentUser;
-        if (user?.email) {
+          let createdSubId = '';
+          try {
+            const subRes = await this.stripeService.createSubscriptionFromSetup(storedCtx.expectedSetupIntentId);
+            createdSubId = String(subRes?.subscriptionId || '').trim();
+          } catch {
+            return;
+          }
+          if (!createdSubId || !createdSubId.startsWith('sub_')) {
+            return;
+          }
+          storedCtx.expectedSubscriptionId = createdSubId;
+          this.writeStoredRedirectContext(storedCtx);
           await this.loadSubscription(user.email);
         }
-        const subStatus = String(this.subscription()?.status || '').toLowerCase();
-        if (['active', 'trialing'].includes(subStatus) && matchedPlan) {
-          await this.finalizeSubscriptionSuccess(matchedPlan);
-          return;
-        }
-        this.setTranslatedError('PORTAL.BILLING.ERROR_PAYMENT_PENDING');
+      } else {
+        await this.loadSubscription(user.email);
+      }
+
+      const reconciledSub = this.subscription();
+      const subStatus = String(reconciledSub?.status || '').toLowerCase();
+      if (this.subscriptionLoadError() || !reconciledSub || !['active', 'trialing'].includes(subStatus)) {
+        // Payment succeeded, awaiting webhook/subscription activation reconciliation
+        this.subscriptionActivationPending.set(true);
+        storedCtx.stage = 'activation_pending';
+        this.writeStoredRedirectContext(storedCtx);
+        this.redirectRecoveryState.set('activation_pending');
         return;
       }
 
-      this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
-    } catch {
-      this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
+      // Verify reconciled subscription matches the purchased checkout (block unrelated active subscriptions)
+      if (
+        (storedCtx.expectedSubscriptionId && reconciledSub.subscriptionId !== storedCtx.expectedSubscriptionId) ||
+        !reconciledSub.plan?.priceId ||
+        reconciledSub.plan.priceId !== storedCtx.priceId
+      ) {
+        this.removeStoredRedirectContext();
+        this.subscriptionActivationPending.set(false);
+        this.redirectRecoveryState.set('verification_failed');
+        this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
+        return;
+      }
+
+      // Authoritatively resolve plan & tier without synthetic plans, plans()[0], or Starter defaults
+      const verifiedPlan = this.plans().find((p) => p.id === reconciledSub.plan.priceId) ?? null;
+      const reconciledTier = this.stripeService.tierFromProductName(reconciledSub.plan.productName);
+      if (!verifiedPlan || !reconciledTier || verifiedPlan.tier !== reconciledTier) {
+        this.subscriptionActivationPending.set(true);
+        storedCtx.stage = 'activation_pending';
+        this.writeStoredRedirectContext(storedCtx);
+        this.redirectRecoveryState.set('activation_pending');
+        return;
+      }
+
+      try {
+        const finalized = await this.finalizeSubscriptionSuccess(verifiedPlan, {
+          skipSubscriptionReload: true,
+          strictTierSync: true,
+        });
+        if (!finalized) {
+          this.subscriptionActivationPending.set(true);
+          storedCtx.stage = 'activation_pending';
+          this.writeStoredRedirectContext(storedCtx);
+          this.redirectRecoveryState.set('activation_pending');
+          return;
+        }
+      } catch {
+        this.subscriptionActivationPending.set(true);
+        storedCtx.stage = 'activation_pending';
+        this.writeStoredRedirectContext(storedCtx);
+        this.redirectRecoveryState.set('activation_pending');
+        return;
+      }
+
+      this.markRedirectIntentProcessed(expectedIntentKey);
+      this.removeStoredRedirectContext();
+      this.subscriptionActivationPending.set(false);
+      this.redirectRecoveryState.set('completed');
     } finally {
       this.redirectVerifying.set(false);
+      this.redirectRecoveryInFlight = false;
     }
   }
 

@@ -121,6 +121,7 @@ describe('BillingComponent', () => {
   ];
 
   beforeEach(async () => {
+    sessionStorage.clear();
     clearSavedPromoCode();
     billingParams = {};
     authServiceSpy = {
@@ -5040,11 +5041,11 @@ describe('BillingComponent', () => {
       component.subscription.set(null);
       component.plans.set(mockPlans);
 
-      // 1. Configured global promo (Vamo_go) auto-applies with localized note
+      // 1. Configured global promo (Vamo_go: 100% off, repeating 1 month in live Stripe) auto-applies with localized note
       component.checkoutPromo.set({
         checkout_promo_code: 'Vamo_go',
-        checkout_promo_note_en: '3 months free for new VAMO businesses!',
-        checkout_promo_note_es: '¡3 meses gratis para nuevos negocios en VAMO!',
+        checkout_promo_note_en: 'First month free for new VAMO businesses!',
+        checkout_promo_note_es: '¡Primer mes gratis para nuevos negocios en VAMO!',
       });
       stripeServiceSpy.previewSubscriptionCheckout = vi.fn().mockResolvedValueOnce({
         verified: true,
@@ -5062,11 +5063,11 @@ describe('BillingComponent', () => {
         renewalAmount: 2900,
         renewalInterval: 'month',
         promoCode: 'Vamo_go',
-        promoCodeId: 'promo_vamo_go',
+        promoCodeId: 'promo_1UY9f82aqrJCvAj3oufjJ81Z',
         promoCodeName: 'Vamo_go',
         promoPercentOff: 100,
         couponDuration: 'repeating',
-        couponDurationInMonths: 3,
+        couponDurationInMonths: 1,
         expiresAt: Date.now() + 600_000,
       });
 
@@ -5076,9 +5077,9 @@ describe('BillingComponent', () => {
 
       expect(component.couponCode()).toBe('Vamo_go');
       expect(component.couponState()).toBe('verified_applied');
-      expect(component.checkoutPromoNote()).toBe('3 months free for new VAMO businesses!');
+      expect(component.checkoutPromoNote()).toBe('First month free for new VAMO businesses!');
       i18n.setLang('es');
-      expect(component.checkoutPromoNote()).toBe('¡3 meses gratis para nuevos negocios en VAMO!');
+      expect(component.checkoutPromoNote()).toBe('¡Primer mes gratis para nuevos negocios en VAMO!');
       i18n.setLang('en');
 
       // Dismissing does not re-apply when switching plans
@@ -5183,7 +5184,26 @@ describe('BillingComponent', () => {
       const router = TestBed.inject(Router);
       const navSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
 
-      // Case A: $0 SetupIntent 3DS redirect recovery -> retrieveSetupIntentStatus -> createSubscriptionFromSetup -> setProviderTier
+      // Case A: $0 SetupIntent 3DS redirect recovery -> retrieveSetupIntentStatus -> createSubscriptionFromSetup -> getSubscription -> setProviderTier
+      sessionStorage.setItem(
+        'vamo_billing_3ds_ctx',
+        JSON.stringify({
+          kind: 'subscription',
+          userId: 'user-1',
+          providerId: 'prov-101',
+          email: 'sofia@restaurant.com',
+          priceId: mockPlans[0].id,
+          expectedPaymentIntentId: null,
+          expectedSetupIntentId: 'seti_3ds_zero',
+          expectedSubscriptionId: null,
+          requiresSetup: true,
+          approvedAmountDue: 0,
+          approvedCurrency: 'usd',
+          promoCodeId: 'promo_1UY9f82aqrJCvAj3oufjJ81Z',
+          stage: 'auth_pending',
+          createdAt: Date.now(),
+        }),
+      );
       stripeServiceSpy.retrieveSetupIntentStatus = vi.fn().mockResolvedValueOnce({
         id: 'seti_3ds_zero',
         status: 'succeeded',
@@ -5192,14 +5212,22 @@ describe('BillingComponent', () => {
       stripeServiceSpy.createSubscriptionFromSetup = vi.fn().mockResolvedValueOnce({
         subscriptionId: 'sub_after_3ds_si',
       });
-      stripeServiceSpy.getSubscription.mockResolvedValueOnce({
-        ...mockSubscription,
-        subscriptionId: 'sub_after_3ds_si',
-        status: 'active',
-      });
+      stripeServiceSpy.getSubscription
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ...mockSubscription,
+          subscriptionId: 'sub_after_3ds_si',
+          status: 'active',
+          plan: {
+            priceId: mockPlans[0].id,
+            productName: 'Starter Plan',
+            amount: 2900,
+            currency: 'usd',
+            interval: 'month',
+          },
+        });
 
       billingParams['checkout_redirect'] = '1';
-      billingParams['plan'] = mockPlans[0].id;
       billingParams['setup_intent'] = 'seti_3ds_zero';
       billingParams['setup_intent_client_secret'] = 'seti_3ds_zero_secret_xyz';
       billingParams['redirect_status'] = 'succeeded';
@@ -5215,14 +5243,51 @@ describe('BillingComponent', () => {
       expect(stripeServiceSpy.retrieveSetupIntentStatus).toHaveBeenCalledWith('seti_3ds_zero_secret_xyz');
       expect(stripeServiceSpy.createSubscriptionFromSetup).toHaveBeenCalledWith('seti_3ds_zero');
       expect(stripeServiceSpy.setProviderTier).toHaveBeenCalledWith('starter');
+      expect(component.redirectRecoveryState()).toBe('completed');
 
-      // Duplicate callback / browser refresh with same setup_intent is ignored
+      // Repeated callback with same setup_intent after completion is ignored idempotently
+      sessionStorage.setItem(
+        'vamo_billing_3ds_ctx',
+        JSON.stringify({
+          kind: 'subscription',
+          userId: 'user-1',
+          providerId: 'prov-101',
+          email: 'sofia@restaurant.com',
+          priceId: mockPlans[0].id,
+          expectedPaymentIntentId: null,
+          expectedSetupIntentId: 'seti_3ds_zero',
+          expectedSubscriptionId: null,
+          requiresSetup: true,
+          approvedAmountDue: 0,
+          approvedCurrency: 'usd',
+          stage: 'auth_pending',
+          createdAt: Date.now(),
+        }),
+      );
       await (component as any).handleCheckoutRedirectIfPresent();
       expect(stripeServiceSpy.createSubscriptionFromSetup).toHaveBeenCalledTimes(1);
 
       // Case B: Spoofed redirect_status=succeeded when Stripe reports requires_payment_method is blocked
       delete billingParams['setup_intent'];
       delete billingParams['setup_intent_client_secret'];
+      sessionStorage.setItem(
+        'vamo_billing_3ds_ctx',
+        JSON.stringify({
+          kind: 'subscription',
+          userId: 'user-1',
+          providerId: 'prov-101',
+          email: 'sofia@restaurant.com',
+          priceId: mockPlans[1].id,
+          expectedPaymentIntentId: 'pi_3ds_failed',
+          expectedSetupIntentId: null,
+          expectedSubscriptionId: 'sub_inc_1',
+          requiresSetup: false,
+          approvedAmountDue: 4900,
+          approvedCurrency: 'usd',
+          stage: 'auth_pending',
+          createdAt: Date.now(),
+        }),
+      );
       billingParams['payment_intent'] = 'pi_3ds_failed';
       billingParams['payment_intent_client_secret'] = 'pi_3ds_failed_secret_abc';
       billingParams['redirect_status'] = 'succeeded';
@@ -5332,6 +5397,263 @@ describe('BillingComponent', () => {
       );
       expect(stripeServiceSpy.applyAddon).toHaveBeenCalledWith('single_post');
       expect(component.addonPurchaseSuccess()).toBe(true);
+    });
+  });
+
+  describe('PR #89 Final Stripe Checkout Parity Hardening (Redirect Binding, Amount Verification & Recovery)', () => {
+    function setStoredSubCtx(overrides: Record<string, any> = {}): void {
+      sessionStorage.setItem(
+        'vamo_billing_3ds_ctx',
+        JSON.stringify({
+          kind: 'subscription',
+          userId: 'user-1',
+          providerId: 'prov-101',
+          email: 'sofia@restaurant.com',
+          priceId: mockPlans[1].id,
+          expectedPaymentIntentId: 'pi_expected_4900',
+          expectedSetupIntentId: null,
+          expectedSubscriptionId: 'sub_expected_123',
+          requiresSetup: false,
+          approvedAmountDue: 4900,
+          approvedCurrency: 'usd',
+          promoCodeId: null,
+          stage: 'auth_pending',
+          createdAt: Date.now(),
+          ...overrides,
+        }),
+      );
+    }
+
+    it('fails closed on missing checkout context, cross-business session, modified URL plan param, mismatched PaymentIntent ID, and mismatched SetupIntent ID', async () => {
+      component.subscription.set(null);
+      component.plans.set(mockPlans);
+      stripeServiceSpy.setProviderTier.mockClear();
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn();
+      stripeServiceSpy.retrieveSetupIntentStatus = vi.fn();
+
+      // 1. Missing checkout context -> never falls back to plans()[0] or Starter
+      sessionStorage.clear();
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_expected_4900', payment_intent_client_secret: 'pi_expected_4900_secret_1' };
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.setProviderTier).not.toHaveBeenCalled();
+
+      // 2. Cross-business checkout recovery -> blocked without wiping the original business stored context
+      setStoredSubCtx({ userId: 'other-user-9', providerId: 'prov-999', email: 'other@biz.com' });
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_expected_4900', payment_intent_client_secret: 'pi_expected_4900_secret_1' };
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.retrievePaymentIntentStatus).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem('vamo_billing_3ds_ctx')).toBeTruthy();
+
+      // 3. Modified plan URL parameter -> rejected
+      setStoredSubCtx({ priceId: mockPlans[0].id, approvedAmountDue: 2900 });
+      billingParams = { checkout_redirect: '1', plan: mockPlans[2].id, payment_intent: 'pi_expected_4900', payment_intent_client_secret: 'pi_expected_4900_secret_1' };
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.retrievePaymentIntentStatus).not.toHaveBeenCalled();
+      expect(stripeServiceSpy.setProviderTier).not.toHaveBeenCalled();
+
+      // 4. Mismatched PaymentIntent ID -> rejected
+      setStoredSubCtx();
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_wrong_999', payment_intent_client_secret: 'pi_wrong_999_secret_1' };
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.retrievePaymentIntentStatus).not.toHaveBeenCalled();
+
+      // 5. Mismatched SetupIntent ID -> rejected
+      setStoredSubCtx({ requiresSetup: true, approvedAmountDue: 0, expectedSetupIntentId: 'seti_expected_1', expectedPaymentIntentId: null });
+      billingParams = { checkout_redirect: '1', setup_intent: 'seti_wrong_2', setup_intent_client_secret: 'seti_wrong_2_secret_1' };
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.retrieveSetupIntentStatus).not.toHaveBeenCalled();
+      expect(stripeServiceSpy.setProviderTier).not.toHaveBeenCalled();
+    });
+
+    it('rejects incorrect PaymentIntent amount or currency and blocks existing unrelated active subscriptions without changing provider tier', async () => {
+      component.subscription.set(null);
+      component.plans.set(mockPlans);
+      stripeServiceSpy.setProviderTier.mockClear();
+
+      // 1. Amount mismatch (approved 2900, Stripe reports 5900)
+      setStoredSubCtx({ priceId: mockPlans[0].id, approvedAmountDue: 2900 });
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_expected_4900', payment_intent_client_secret: 'pi_expected_4900_secret_1' };
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn().mockResolvedValueOnce({
+        id: 'pi_expected_4900',
+        status: 'succeeded',
+        amount: 5900,
+        currency: 'usd',
+      });
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(component.checkoutVerificationStatus()).toBe('mismatch_blocked');
+      expect(stripeServiceSpy.setProviderTier).not.toHaveBeenCalled();
+
+      // 2. Currency mismatch (approved usd, Stripe reports dop)
+      setStoredSubCtx({ expectedPaymentIntentId: 'pi_curr_1', approvedAmountDue: 4900, approvedCurrency: 'usd' });
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_curr_1', payment_intent_client_secret: 'pi_curr_1_secret_1' };
+      stripeServiceSpy.retrievePaymentIntentStatus.mockResolvedValueOnce({
+        id: 'pi_curr_1',
+        status: 'succeeded',
+        amount: 4900,
+        currency: 'dop',
+      });
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.setProviderTier).not.toHaveBeenCalled();
+
+      // 3. Existing unrelated active subscription (different subscriptionId / priceId) -> never overwrites tier
+      setStoredSubCtx({ expectedPaymentIntentId: 'pi_ok_adv', expectedSubscriptionId: 'sub_new_adv', priceId: mockPlans[2].id, approvedAmountDue: 8900 });
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_ok_adv', payment_intent_client_secret: 'pi_ok_adv_secret_1' };
+      stripeServiceSpy.retrievePaymentIntentStatus.mockResolvedValueOnce({
+        id: 'pi_ok_adv',
+        status: 'succeeded',
+        amount: 8900,
+        currency: 'usd',
+      });
+      stripeServiceSpy.getSubscription.mockResolvedValueOnce({
+        ...mockSubscription,
+        subscriptionId: 'sub_unrelated_existing',
+        plan: { ...mockSubscription.plan, priceId: mockPlans[0].id, productName: 'Starter Plan' },
+      });
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('verification_failed');
+      expect(stripeServiceSpy.setProviderTier).not.toHaveBeenCalled();
+    });
+
+    it('handles delayed reconciliation, failed activation after payment, browser refresh recovery, and unknown payment status without false no-charge claims', async () => {
+      component.subscription.set(null);
+      component.plans.set(mockPlans);
+      stripeServiceSpy.setProviderTier.mockClear();
+
+      // 1. Unknown payment status (retrievePaymentIntentStatus throws) -> never claims card was not charged
+      setStoredSubCtx({ expectedPaymentIntentId: 'pi_net_err' });
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_net_err', payment_intent_client_secret: 'pi_net_err_secret_1' };
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn().mockRejectedValueOnce(new Error('Stripe SDK network timeout'));
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('auth_pending');
+      expect(component.errorMessage()).not.toContain('not charged');
+      expect(component.errorMessage()).toContain('refresh billing');
+
+      // 2. Payment verified, but getSubscription returns null (delayed webhook reconciliation) -> activation_pending, blocks duplicate checkout
+      setStoredSubCtx({ expectedPaymentIntentId: 'pi_delayed_1', expectedSubscriptionId: 'sub_delayed_1', priceId: mockPlans[1].id, approvedAmountDue: 4900 });
+      billingParams = { checkout_redirect: '1', payment_intent: 'pi_delayed_1', payment_intent_client_secret: 'pi_delayed_1_secret_1' };
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn().mockResolvedValueOnce({
+        id: 'pi_delayed_1',
+        status: 'succeeded',
+        amount: 4900,
+        currency: 'usd',
+      });
+      stripeServiceSpy.getSubscription.mockResolvedValueOnce(null);
+      await (component as any).handleCheckoutRedirectIfPresent();
+
+      expect(component.redirectRecoveryState()).toBe('activation_pending');
+      expect(component.subscriptionActivationPending()).toBe(true);
+      expect(component.canProceedToVerifiedCheckout()).toBe(false);
+      expect(stripeServiceSpy.setProviderTier).not.toHaveBeenCalled();
+
+      // 3. Browser refresh (clean URL, no query params) while setProviderTier transiently fails -> stays activation_pending
+      billingParams = {};
+      stripeServiceSpy.getSubscription.mockResolvedValueOnce({
+        ...mockSubscription,
+        subscriptionId: 'sub_delayed_1',
+      });
+      stripeServiceSpy.setProviderTier.mockRejectedValueOnce(new Error('Temporary Directus 503'));
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('activation_pending');
+      expect(component.subscriptionActivationPending()).toBe(true);
+
+      // 4. Subsequent Refresh billing completes reconciliation and clears pending state
+      stripeServiceSpy.getSubscription
+        .mockResolvedValueOnce({ ...mockSubscription, subscriptionId: 'sub_delayed_1' })
+        .mockResolvedValueOnce({ ...mockSubscription, subscriptionId: 'sub_delayed_1' });
+      stripeServiceSpy.setProviderTier.mockResolvedValueOnce(undefined);
+      await component.refreshBilling();
+      expect(component.redirectRecoveryState()).toBe('completed');
+      expect(component.subscriptionActivationPending()).toBe(false);
+      expect(stripeServiceSpy.setProviderTier).toHaveBeenCalledWith('basic');
+      expect(sessionStorage.getItem('vamo_billing_3ds_ctx')).toBeNull();
+    });
+
+    it('handles single-post add-on redirect amount verification, ADDON_ALREADY_APPLIED deduplication, and blocks unverified free promo activation', async () => {
+      component.subscription.set(mockSubscription);
+      component.singlePostPrice.set({
+        id: 'price_single_post_20',
+        name: 'Single post add on',
+        description: '1 extra post',
+        amount: 2000,
+        currency: 'usd',
+      });
+
+      // 1. Unverified free promo (validatePromoCode returns valid: true without promo_ ID) -> rejected
+      stripeServiceSpy.validatePromoCode.mockResolvedValueOnce({
+        valid: true,
+        name: 'FAKEFREE',
+        percentOff: 100,
+      });
+      component.onAddonCouponCodeChange('FAKEFREE');
+      await component.applyAddonPromoCode();
+      expect(component.addonPromoResult()).toBeNull();
+      expect(component.getEffectiveAddonAmount(component.singlePostPrice()!)).toBe(2000);
+
+      // 2. Valid 100% promo approved as $0, but backend returns chargeable clientSecret instead of { free: true } -> hard stop before charging saved card!
+      component.selectSavedMethod(mockSavedMethods[0]);
+      stripeServiceSpy.validatePromoCode.mockResolvedValueOnce({
+        valid: true,
+        promoCodeId: 'promo_valid_100',
+        name: 'REAL100',
+        percentOff: 100,
+      });
+      component.onAddonCouponCodeChange('REAL100');
+      await component.applyAddonPromoCode();
+      stripeServiceSpy.createAddonPayment = vi.fn().mockResolvedValueOnce({
+        clientSecret: 'pi_unexpected_charge_secret_1',
+        paymentIntentId: 'pi_unexpected_charge',
+      });
+      stripeServiceSpy.confirmWithSavedMethod.mockClear();
+      stripeServiceSpy.applyAddon = vi.fn();
+      await component.proceedToAddonPayment();
+      expect(stripeServiceSpy.confirmWithSavedMethod).not.toHaveBeenCalled();
+      expect(stripeServiceSpy.applyAddon).not.toHaveBeenCalled();
+      expect(component.addonError()).toContain('You approved a $0.00 checkout');
+
+      // 3. Single-post 3DS redirect recovery with ADDON_ALREADY_APPLIED resolves idempotently
+      sessionStorage.setItem(
+        'vamo_billing_3ds_ctx',
+        JSON.stringify({
+          kind: 'single_post',
+          userId: 'user-1',
+          providerId: 'prov-101',
+          email: 'sofia@restaurant.com',
+          priceId: 'price_single_post_20',
+          expectedPaymentIntentId: 'pi_addon_ok_1',
+          expectedSetupIntentId: null,
+          expectedSubscriptionId: null,
+          requiresSetup: false,
+          approvedAmountDue: 2000,
+          approvedCurrency: 'usd',
+          promoCodeId: null,
+          stage: 'auth_pending',
+          createdAt: Date.now(),
+        }),
+      );
+      billingParams = {
+        addon_redirect: 'single_post',
+        payment_intent: 'pi_addon_ok_1',
+        payment_intent_client_secret: 'pi_addon_ok_1_secret_xyz',
+        redirect_status: 'succeeded',
+      };
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn().mockResolvedValueOnce({
+        id: 'pi_addon_ok_1',
+        status: 'succeeded',
+        amount: 2000,
+        currency: 'usd',
+      });
+      stripeServiceSpy.applyAddon = vi.fn().mockRejectedValueOnce(new Error('ADDON_ALREADY_APPLIED'));
+      await (component as any).handleCheckoutRedirectIfPresent();
+      expect(component.redirectRecoveryState()).toBe('completed');
+      expect(component.addonPurchaseSuccess()).toBe(true);
+      expect(component.addonActivationPending()).toBe(false);
     });
   });
 

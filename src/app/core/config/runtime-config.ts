@@ -72,7 +72,11 @@ export function isDevelopmentDirectusUrl(value: string): boolean {
 
 const windowConfig = (typeof window !== 'undefined' ? (window as any).__VAMO_CONFIG__ : null) || {};
 
-function buildInitialConfig(overrides: Record<string, any> = {}): RuntimeConfig {
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+export function buildInitialConfig(overrides: Record<string, any> = {}): RuntimeConfig {
   const resolvedDirectusUrl = stripTrailingSlash(overrides['directusUrl'] || environment.directusUrl);
   const isDevHost = isDevelopmentDirectusUrl(resolvedDirectusUrl);
 
@@ -109,10 +113,10 @@ function buildInitialConfig(overrides: Record<string, any> = {}): RuntimeConfig 
     stripeChangeSubscriptionFlow:
       overrides['stripeChangeSubscriptionFlow'] || environment.STRIPE_CHANGE_SUBSCRIPTION_FLOW || '',
     stripePreviewInvoiceFlow:
-      overrides['stripePreviewInvoiceFlow'] !== undefined
-        ? String(overrides['stripePreviewInvoiceFlow'])
-        : overrides['stripePreviewPlanChangeFlow'] !== undefined
-          ? String(overrides['stripePreviewPlanChangeFlow'])
+      nonEmptyString(overrides['stripePreviewInvoiceFlow']) !== undefined
+        ? nonEmptyString(overrides['stripePreviewInvoiceFlow'])!
+        : nonEmptyString(overrides['stripePreviewPlanChangeFlow']) !== undefined
+          ? nonEmptyString(overrides['stripePreviewPlanChangeFlow'])!
           : overrides['stripePreviewInvoiceEnabled'] === true
             ? String(
                 overrides['stripePreviewInvoiceFlowId'] ||
@@ -144,15 +148,15 @@ function buildInitialConfig(overrides: Record<string, any> = {}): RuntimeConfig 
       environment.STRIPE_DETACH_PAYMENT_METHOD_FLOW ||
       (isDevHost ? DEV_DIRECTUS_CARD_FLOWS.stripeDetachPaymentMethodFlow : ''),
     stripeCreateSetupIntentFlow:
-      overrides['stripeCreateSetupIntentFlow'] ??
+      nonEmptyString(overrides['stripeCreateSetupIntentFlow']) ??
       ((environment as any).STRIPE_CREATE_SETUP_INTENT_FLOW ||
         (isDevHost ? DEV_DIRECTUS_CARD_FLOWS.stripeCreateSetupIntentFlow : '')),
     stripeFinalizeSetupIntentFlow:
-      overrides['stripeFinalizeSetupIntentFlow'] ??
+      nonEmptyString(overrides['stripeFinalizeSetupIntentFlow']) ??
       ((environment as any).STRIPE_FINALIZE_SETUP_INTENT_FLOW ||
         (isDevHost ? DEV_DIRECTUS_CARD_FLOWS.stripeFinalizeSetupIntentFlow : '')),
     stripeSetDefaultPaymentMethodFlow:
-      overrides['stripeSetDefaultPaymentMethodFlow'] ??
+      nonEmptyString(overrides['stripeSetDefaultPaymentMethodFlow']) ??
       ((environment as any).STRIPE_SET_DEFAULT_PAYMENT_METHOD_FLOW ||
         (isDevHost ? DEV_DIRECTUS_CARD_FLOWS.stripeSetDefaultPaymentMethodFlow : '')),
     stripeGetBillingHistoryFlow:
