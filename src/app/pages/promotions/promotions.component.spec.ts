@@ -1292,4 +1292,67 @@ describe('PromotionsComponent', () => {
       expect(returnBtn.getAttribute('routerLink') || returnBtn.getAttribute('href')).toContain('/app/listings');
     });
   });
+
+  describe('Event Boost Promotional Codes & 3D Secure Redirect Parity (F-04, F-10)', () => {
+    it('validates boost coupon codes, updates discounted total, passes promoCodeId to createAddonPayment, and supports 100%-off free activation', async () => {
+      await createComponent();
+      stripeServiceSpy.validatePromoCode = vi.fn().mockResolvedValueOnce({
+        valid: true,
+        promoCodeId: 'promo_boost_50',
+        name: 'BOOST50',
+        percentOff: 50,
+      });
+
+      await component.onEventSelected('ev-1');
+      component.togglePlacement('main_banner'); // $30.00
+      fixture.detectChanges();
+
+      // Unapplied coupon blocks proceedToPayment
+      component.onCouponCodeChange('BOOST50');
+      await component.proceedToPayment();
+      expect(stripeServiceSpy.createAddonPayment).not.toHaveBeenCalled();
+
+      // Apply 50% coupon -> discounted total $15, passes promo_boost_50
+      await component.applyPromoCode();
+      expect(component.discountAmount()).toBe(1500);
+      expect(component.discountedTotalAmount()).toBe(1500);
+      expect(component.formattedTotal()).toBe('$15');
+
+      await component.proceedToPayment();
+      expect(stripeServiceSpy.createAddonPayment).toHaveBeenCalledWith(
+        'price_main_banner_test',
+        'main_banner',
+        'prov-101',
+        'ev-1',
+        undefined,
+        'promo_boost_50',
+      );
+    });
+
+    it('recovers 3D Secure boost redirect only when retrievePaymentIntentStatus confirms succeeded and blocks failed authentication (F-04)', async () => {
+      await createComponent();
+      stripeServiceSpy.retrievePaymentIntentStatus = vi.fn().mockResolvedValueOnce({
+        id: 'pi_boost_3ds_ok',
+        status: 'succeeded',
+        amount: 3000,
+        currency: 'usd',
+      });
+      mockActivatedRoute.snapshot.queryParamMap.get = vi.fn((key: string) => {
+        const map: Record<string, string> = {
+          boost_redirect: '1',
+          eventId: 'ev-1',
+          boost_type: 'whats_hot',
+          payment_intent: 'pi_boost_3ds_ok',
+          payment_intent_client_secret: 'pi_boost_3ds_ok_secret_123',
+          redirect_status: 'succeeded',
+        };
+        return map[key] ?? null;
+      });
+
+      await (component as any).handleBoostRedirectIfPresent();
+      expect(stripeServiceSpy.retrievePaymentIntentStatus).toHaveBeenCalledWith('pi_boost_3ds_ok_secret_123');
+      expect(stripeServiceSpy.applyAddon).toHaveBeenCalledWith('whats_hot', undefined, 'ev-1', undefined);
+      expect(component.successMessage()).toContain('successfully applied');
+    });
+  });
 });

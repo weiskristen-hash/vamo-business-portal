@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, inject, signal, effect } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal, computed, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -15,6 +15,7 @@ import {
   BillingHistoryItem,
   SavedPaymentMethod,
   PromoResult,
+  CheckoutPromoConfig,
   CouponVerificationState,
   CheckoutVerificationStatus,
   CheckoutPreviewResult,
@@ -207,6 +208,12 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
             <p class="quota-desc">
               {{ 'PORTAL.BILLING.QUOTA_DESC' | translate: { used: postsUsed() } }}
             </p>
+            <p *ngIf="extraPosts() > 0" class="quota-desc quota-extra-note" data-testid="quota-extra-posts-note">
+              {{ 'PORTAL.BILLING.QUOTA_EXTRA_INCLUDED' | translate: { base: basePostLimit(), extra: extraPosts(), remaining: remainingPosts() } }}
+            </p>
+            <p *ngIf="extraPosts() === 0 && postLimit() > 0" class="quota-desc quota-period-note" data-testid="quota-period-summary">
+              {{ 'PORTAL.BILLING.QUOTA_PERIOD_SUMMARY' | translate: { remaining: remainingPosts(), date: formatDate(sub.currentPeriodEnd) } }}
+            </p>
           </div>
         </div>
       </div>
@@ -237,7 +244,7 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
 
           <div class="addon-price-action">
             <div class="addon-price" data-testid="single-post-addon-price">
-              <span class="addon-price-amount">{{ formatPrice(addonPrice.amount, addonPrice.currency) }}</span>{{ ' ' }}<span class="addon-price-currency">{{ (addonPrice.currency || 'usd') | uppercase }}</span>
+              <span class="addon-price-amount">{{ formatPrice(getEffectiveAddonAmount(addonPrice), addonPrice.currency) }}</span>{{ ' ' }}<span class="addon-price-currency">{{ (addonPrice.currency || 'usd') | uppercase }}</span>
             </div>
 
             <button
@@ -245,14 +252,16 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
               type="button"
               class="btn btn-primary addon-buy-btn"
               data-testid="buy-single-post-btn"
-              [disabled]="addonProcessing() || addonActivationPending()"
+              [disabled]="addonProcessing() || addonActivationPending() || addonCouponLoading() || hasUnappliedAddonCoupon()"
               (click)="proceedToAddonPayment()"
             >
               <span *ngIf="addonProcessing()" class="spinner-sm" style="margin-right: 0.5rem;"></span>
               {{
                 addonProcessing()
                   ? ('PORTAL.BILLING.BTN_PROCESSING' | translate)
-                  : ('PORTAL.BILLING.ADDON_SINGLE_POST_BUY_BTN' | translate)
+                  : getEffectiveAddonAmount(addonPrice) === 0
+                    ? ('PORTAL.BILLING.ADDON_SINGLE_POST_FREE_BTN' | translate)
+                    : ('PORTAL.BILLING.ADDON_SINGLE_POST_BUY_BTN' | translate)
               }}
             </button>
           </div>
@@ -332,6 +341,55 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
             (click)="clearAddonCardRemovalWarning()"
             [attr.aria-label]="'PORTAL.BILLING.DISMISS' | translate"
           >✕</button>
+        </div>
+
+        <!-- Promotional Code Row for Single-Post Add-On -->
+        <div *ngIf="!addonActivationPending()" class="coupon-section addon-coupon-section" data-testid="addon-coupon-section" style="margin-top: 1rem;">
+          <div *ngIf="addonPromoResult() as ap" class="applied-promo-chip" data-testid="addon-applied-promo-chip">
+            <span class="promo-tag">🎟 {{ ap.name || ('PORTAL.BILLING.PROMO_TAG' | translate) }}</span>
+            <span *ngIf="getEffectiveAddonAmount(addonPrice) === 0" class="promo-badge">{{ 'PORTAL.BILLING.PROMO_FREE' | translate }}</span>
+            <span *ngIf="ap.percentOff && ap.percentOff < 100 && getEffectiveAddonAmount(addonPrice) > 0" class="promo-badge">{{ 'PORTAL.BILLING.PROMO_OFF' | translate: { percent: ap.percentOff } }}</span>
+            <span *ngIf="!ap.percentOff && ap.amountOff && getEffectiveAddonAmount(addonPrice) > 0" class="promo-badge">{{ 'PORTAL.BILLING.PROMO_AMOUNT_OFF' | translate: { amount: formatExactPrice(ap.amountOff, ap.currency || addonPrice.currency) } }}</span>
+            <button type="button" class="promo-remove-btn" data-testid="addon-promo-remove-btn" (click)="removeAddonPromoCode()" [attr.title]="'PORTAL.BILLING.PROMO_REMOVE' | translate">✕</button>
+          </div>
+          <div *ngIf="!addonPromoResult()" class="coupon-input-group">
+            <input
+              type="text"
+              class="form-control coupon-input"
+              data-testid="addon-coupon-input"
+              [placeholder]="'PORTAL.BILLING.COUPON_PLACEHOLDER' | translate"
+              [attr.aria-label]="'PORTAL.BILLING.PROMO_TAG' | translate"
+              [ngModel]="addonCouponCode()"
+              (ngModelChange)="onAddonCouponCodeChange($event)"
+              [disabled]="addonCouponLoading() || addonProcessing()"
+            />
+            <button
+              *ngIf="addonCouponCode().trim()"
+              type="button"
+              class="btn btn-ghost btn-sm coupon-clear-btn"
+              [disabled]="addonCouponLoading() || addonProcessing()"
+              (click)="removeAddonPromoCode()"
+              [attr.aria-label]="'PORTAL.BILLING.PROMO_REMOVE' | translate"
+            >✕</button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm coupon-apply-btn"
+              data-testid="addon-coupon-apply-btn"
+              [disabled]="addonCouponLoading() || addonProcessing() || !addonCouponCode().trim()"
+              (click)="applyAddonPromoCode()"
+            >
+              {{ (addonCouponLoading() ? 'PORTAL.BILLING.COUPON_APPLYING' : 'PORTAL.BILLING.COUPON_APPLY') | translate }}
+            </button>
+          </div>
+          <p *ngIf="hasUnappliedAddonCoupon()" class="coupon-unapplied-hint" role="note">
+            {{ 'PORTAL.BILLING.COUPON_UNAPPLIED_HINT' | translate }}
+          </p>
+          <span *ngIf="addonCouponError()" class="form-error" data-testid="addon-coupon-error" role="alert">{{ addonCouponError() }}</span>
+          <div *ngIf="addonPromoResult()" class="addon-discount-summary" data-testid="addon-discount-summary" style="margin-top: 0.75rem; font-size: 0.875rem;">
+            <div style="display: flex; justify-content: space-between;"><span>{{ 'PORTAL.BILLING.ADDON_ORIGINAL_PRICE' | translate }}</span><span>{{ formatExactPrice(addonPrice.amount, addonPrice.currency) }}</span></div>
+            <div style="display: flex; justify-content: space-between; color: var(--vamo-success, #16a34a);"><span>{{ 'PORTAL.BILLING.ADDON_DISCOUNT' | translate }}</span><span>-{{ formatExactPrice(getAddonDiscountAmount(addonPrice), addonPrice.currency) }}</span></div>
+            <div style="display: flex; justify-content: space-between; font-weight: 600; margin-top: 0.25rem;"><span>{{ 'PORTAL.BILLING.ADDON_DUE_TODAY' | translate }}</span><span>{{ formatExactPrice(getEffectiveAddonAmount(addonPrice), addonPrice.currency) }}</span></div>
+          </div>
         </div>
 
         <!-- Saved Payment Methods Selection for Single-Post Add-On -->
@@ -421,7 +479,7 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
             {{
               addonProcessing()
                 ? ('PORTAL.BILLING.BTN_PROCESSING' | translate)
-                : ('PORTAL.BILLING.ADDON_SINGLE_POST_PAY_BTN' | translate: { amount: formatPrice(addonPrice.amount, addonPrice.currency) })
+                : ('PORTAL.BILLING.ADDON_SINGLE_POST_PAY_BTN' | translate: { amount: formatPrice(getEffectiveAddonAmount(addonPrice), addonPrice.currency) })
             }}
           </button>
           <button
@@ -471,7 +529,7 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
               <span class="currency-amount">{{ formatPrice(plan.amount, plan.currency) }}</span>
               <span class="interval-text">/ {{ (plan.interval === 'year' ? 'PORTAL.BILLING.INTERVAL_YEAR' : 'PORTAL.BILLING.INTERVAL_MONTH') | translate }}</span>
             </div>
-            <p class="plan-description">{{ plan.description }}</p>
+            <p *ngIf="plan.description && getPlanFeatures(plan).length === 0" class="plan-description">{{ plan.description }}</p>
           </div>
 
           <div class="plan-card-body">
@@ -570,8 +628,12 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
             <span class="promo-tag">🎟 {{ promo.name || ('PORTAL.BILLING.PROMO_TAG' | translate) }}</span>
             <span *ngIf="subscription() === null ? (isCheckoutPreviewValidForPlan(selPlan) && checkoutPreview()?.amountDueToday === 0) : (isPlanChangePreviewVerifiedCurrent() && getEffectivePlanChangePreview()?.amountDueToday === 0)" class="promo-badge">{{ 'PORTAL.BILLING.PROMO_FREE' | translate }}</span>
             <span *ngIf="promo.percentOff && promo.percentOff < 100 && (subscription() !== null || !isCheckoutPreviewValidForPlan(selPlan) || checkoutPreview()!.amountDueToday > 0)" class="promo-badge">{{ 'PORTAL.BILLING.PROMO_OFF' | translate: { percent: promo.percentOff } }}</span>
+            <span *ngIf="!promo.percentOff && promo.amountOff && promo.amountOff > 0 && (subscription() !== null || !isCheckoutPreviewValidForPlan(selPlan) || checkoutPreview()!.amountDueToday > 0)" class="promo-badge">{{ 'PORTAL.BILLING.PROMO_AMOUNT_OFF' | translate: { amount: formatExactPrice(promo.amountOff, promo.currency || selPlan.currency) } }}</span>
             <button type="button" class="promo-remove-btn" (click)="removePromoCode()" [attr.title]="'PORTAL.BILLING.PROMO_REMOVE' | translate">✕</button>
           </div>
+          <p *ngIf="promoResult() && checkoutPromoNote()" class="checkout-promo-note" data-testid="checkout-promo-note" style="margin-top: 0.375rem; font-size: 0.85rem; color: var(--vamo-text-muted, #64748b);">
+            {{ checkoutPromoNote() }}
+          </p>
 
           <div *ngIf="!promoResult()" class="coupon-input-group">
             <input
@@ -3146,6 +3208,10 @@ export class BillingComponent implements OnInit, OnDestroy {
   // Quota & Post Limits
   postsUsed = signal(0);
   postLimit = signal(0);
+  basePostLimit = signal(0);
+  extraPosts = signal(0);
+  planLimits = signal<{ productName: string; max_posts: number }[]>([]);
+  remainingPosts = computed(() => Math.max(0, this.postLimit() - this.postsUsed()));
   downgradeWarning = signal<{ activePosts: number; newLimit: number } | null>(null);
   private bypassDowngradeCheck = false;
 
@@ -3195,6 +3261,20 @@ export class BillingComponent implements OnInit, OnDestroy {
   planChangePreview = signal<PlanChangePreviewResult | null>(null);
   planChangePreviewLoading = signal(false);
   upgradeUnverifiedAmountAcknowledged = signal(false);
+  checkoutPromo = signal<CheckoutPromoConfig | null>(null);
+  checkoutPromoNote = computed(() => {
+    const cfg = this.checkoutPromo();
+    const applied = this.promoResult();
+    if (!cfg?.checkout_promo_code || !applied?.valid) return null;
+    const appliedName = (applied.name || this.couponCode() || '').trim().toLowerCase();
+    if (appliedName && appliedName !== cfg.checkout_promo_code.trim().toLowerCase()) {
+      return null;
+    }
+    const lang = this.i18n.lang();
+    if (lang === 'es') return cfg.checkout_promo_note_es || cfg.checkout_promo_note_en || null;
+    return cfg.checkout_promo_note_en || null;
+  });
+  private checkoutPromoTried = false;
   private promoDismissedInCheckout = false;
   private previewRequestSeq = 0;
   private planChangePreviewSeq = 0;
@@ -3246,6 +3326,12 @@ export class BillingComponent implements OnInit, OnDestroy {
   addonPurchaseSuccess = signal(false);
   addonPaymentConfirmed = signal(false);
   addonActivationPending = signal(false);
+  addonCouponCode = signal('');
+  addonPromoResult = signal<PromoResult | null>(null);
+  addonCouponLoading = signal(false);
+  addonCouponError = signal<string | null>(null);
+  redirectVerifying = signal(false);
+  private processedRedirectIds = new Set<string>();
 
   private stripeInstance: Stripe | null = null;
   private stripeElements: StripeElements | null = null;
@@ -3400,6 +3486,7 @@ export class BillingComponent implements OnInit, OnDestroy {
     capturePromoCode(promoParam);
     await this.loadInitialData();
     await this.handleCardSetupRedirectIfPresent();
+    await this.handleCheckoutRedirectIfPresent();
   }
 
   ngOnDestroy(): void {
@@ -3437,6 +3524,7 @@ export class BillingComponent implements OnInit, OnDestroy {
         this.loadAddonPrices(),
         this.loadSavedMethods(),
         this.loadBillingHistory(),
+        this.loadCheckoutPromo(),
       ]);
     } catch (err) {
       this.activeErrorPayload.set(null);
@@ -3503,19 +3591,56 @@ export class BillingComponent implements OnInit, OnDestroy {
     }
   }
 
+  async loadCheckoutPromo(): Promise<void> {
+    if (typeof this.stripeService.getCheckoutPromo !== 'function') {
+      this.checkoutPromo.set(null);
+      return;
+    }
+    try {
+      const promo = await this.stripeService.getCheckoutPromo();
+      this.checkoutPromo.set(promo ?? null);
+    } catch {
+      this.checkoutPromo.set(null);
+    }
+  }
+
   async loadPostUsage(sub: StripeSubscription): Promise<void> {
     const user = this.authService.currentUser;
     const providerId = user?.provider_link?.id;
+    let limits: { productName: string; max_posts: number }[] = [];
+    if (typeof this.stripeService.getPlanLimits === 'function') {
+      limits = await this.stripeService.getPlanLimits().catch(() => []);
+    }
+    this.planLimits.set(Array.isArray(limits) ? limits : []);
+    const nameLower = (sub.plan.productName ?? '').toLowerCase();
+    const configuredBase = (Array.isArray(limits) ? limits : []).find((p) =>
+      nameLower.includes((p.productName ?? '').toLowerCase()),
+    )?.max_posts;
     const tier = this.stripeService.tierFromProductName(sub.plan.productName) ?? 'starter';
-    const baseLimit = tier === 'advanced' ? 8 : tier === 'basic' ? 4 : 1;
+    const fallbackBase = tier === 'advanced' ? 8 : tier === 'basic' ? 4 : 1;
+    const baseLimit = typeof configuredBase === 'number' && configuredBase >= 0 ? configuredBase : fallbackBase;
     const extra = await this.stripeService.getExtraPosts().catch(() => 0);
+    this.basePostLimit.set(baseLimit);
+    this.extraPosts.set(extra);
     this.postLimit.set(baseLimit + extra);
 
     if (providerId) {
+      const periodEndSec =
+        typeof sub.currentPeriodEnd === 'number' && Number.isFinite(sub.currentPeriodEnd) && sub.currentPeriodEnd > 0
+          ? sub.currentPeriodEnd
+          : Math.floor(Date.now() / 1000);
+      const periodStart = new Date((periodEndSec - 32 * 24 * 3600) * 1000).toISOString();
       try {
-        const events = await this.businessService.getEventsForProvider(providerId);
-        const publishedCount = events.filter((e: any) => e.status === 'published').length;
-        this.postsUsed.set(publishedCount);
+        if (typeof (this.businessService as any).getPublishedPostCount === 'function') {
+          const used = await this.businessService.getPublishedPostCount(providerId, periodStart);
+          this.postsUsed.set(used);
+        } else {
+          const events = await this.businessService.getEventsForProvider(providerId);
+          const publishedCount = events.filter(
+            (e: any) => e.status === 'published' && (!e.date_updated || e.date_updated >= periodStart),
+          ).length;
+          this.postsUsed.set(publishedCount);
+        }
       } catch {
         this.postsUsed.set(0);
       }
@@ -3660,6 +3785,28 @@ export class BillingComponent implements OnInit, OnDestroy {
     }
   }
 
+  private couponErrorKey(code?: string | null): string {
+    switch (code) {
+      case 'FIRST_TIME_ONLY':
+      case 'FIRST_TIME_CUSTOMER_ONLY':
+        return 'PORTAL.BILLING.COUPON_FIRST_TIME_ONLY';
+      case 'EXPIRED':
+      case 'COUPON_EXPIRED':
+      case 'MAX_REDEMPTIONS_REACHED':
+        return 'PORTAL.BILLING.COUPON_EXPIRED';
+      case 'MINIMUM_AMOUNT':
+      case 'MINIMUM_AMOUNT_NOT_MET':
+      case 'NOT_REDEEMABLE':
+      case 'PRODUCT_RESTRICTION_MISMATCH':
+      case 'COUPON_INELIGIBLE':
+        return 'PORTAL.BILLING.COUPON_NOT_APPLICABLE';
+      case 'NOT_VERIFIED':
+        return 'PORTAL.BILLING.COUPON_ERROR';
+      default:
+        return 'PORTAL.BILLING.COUPON_INVALID';
+    }
+  }
+
   async applyPromoCode(): Promise<void> {
     const code = this.couponCode().trim();
     if (!code) return;
@@ -3782,6 +3929,9 @@ export class BillingComponent implements OnInit, OnDestroy {
             valid: true,
             promoCodeId: preview.promoCodeId ?? undefined,
             name: preview.promoCodeName ?? preview.promoCode ?? code,
+            percentOff: preview.promoPercentOff ?? priorAppliedPromo?.percentOff ?? null,
+            amountOff: preview.promoAmountOff ?? priorAppliedPromo?.amountOff ?? null,
+            currency: preview.currency,
             duration: preview.couponDuration ?? undefined,
             durationInMonths: preview.couponDurationInMonths ?? null,
           });
@@ -3792,9 +3942,16 @@ export class BillingComponent implements OnInit, OnDestroy {
         }
 
         // Coupon failed or preview could not verify the discount
+        if (preview.errorCode === 'EXISTING_SUBSCRIPTION_DETECTED') {
+          this.checkoutPreview.set(null);
+          this.checkoutVerificationStatus.set('mismatch_blocked');
+          this.couponState.set('verification_unavailable');
+          this.setTranslatedError('PORTAL.BILLING.ERROR_EXISTING_SUBSCRIPTION_DETECTED');
+          return;
+        }
         this.couponState.set(preview.couponState);
         if (preview.couponState === 'invalid_or_ineligible') {
-          this.couponError.set(this.i18n.t('PORTAL.BILLING.COUPON_INVALID'));
+          this.couponError.set(this.i18n.t(this.couponErrorKey(preview.errorCode)));
           // Refresh base plan preview without coupon so the undiscounted total remains verified
           await this.refreshCheckoutPreview(plan, null, true);
         } else if (preview.couponState === 'expired_or_changed' || this.isPreviewExpired(preview)) {
@@ -3832,13 +3989,16 @@ export class BillingComponent implements OnInit, OnDestroy {
 
     // Pre-plan validation (no plan selected yet) or legacy partial-mock unit test without checkout preview API
     try {
-      const result = await this.stripeService.validatePromoCode(code);
+      const result = plan
+        ? await this.stripeService.validatePromoCode(code, plan.id)
+        : await this.stripeService.validatePromoCode(code);
       if (result.valid) {
         this.promoResult.set(result);
         this.couponState.set('verified_applied');
       } else {
-        this.couponState.set('invalid_or_ineligible');
-        this.couponError.set(this.i18n.t('PORTAL.BILLING.COUPON_INVALID'));
+        const errCode = result.code ?? result.error ?? null;
+        this.couponState.set(errCode === 'NOT_VERIFIED' ? 'verification_unavailable' : 'invalid_or_ineligible');
+        this.couponError.set(this.i18n.t(this.couponErrorKey(errCode)));
       }
     } catch {
       this.couponState.set('verification_unavailable');
@@ -4000,6 +4160,9 @@ export class BillingComponent implements OnInit, OnDestroy {
       this.checkoutVerificationStatus.set(preview.verificationStatus);
       if (!preserveCouponState) {
         this.couponState.set(preview.couponState);
+      }
+      if (preview.errorCode === 'EXISTING_SUBSCRIPTION_DETECTED') {
+        this.setTranslatedError('PORTAL.BILLING.ERROR_EXISTING_SUBSCRIPTION_DETECTED');
       }
       return preview;
     } catch {
@@ -4365,6 +4528,54 @@ export class BillingComponent implements OnInit, OnDestroy {
     const seq = explicitSeq ?? ++this.checkoutPrepSeq;
     this.clearPaymentFormError();
 
+    // Auto-apply global settings.checkout_promo_code once if configured and user has no entered/saved promo
+    const globalPromoCfg = this.checkoutPromo();
+    if (
+      globalPromoCfg?.checkout_promo_code &&
+      !this.promoDismissedInCheckout &&
+      !this.checkoutPromoTried &&
+      !this.promoResult() &&
+      !this.couponCode().trim()
+    ) {
+      this.checkoutPromoTried = true;
+      const autoCode = globalPromoCfg.checkout_promo_code.trim();
+      const autoPreview = await this.refreshCheckoutPreview(plan, autoCode, true);
+      if (seq !== this.checkoutPrepSeq || this.selectedPlan()?.id !== plan.id) return;
+      if (
+        autoPreview &&
+        autoPreview.verified &&
+        autoPreview.verificationStatus === 'verified' &&
+        autoPreview.couponState === 'verified_applied' &&
+        autoPreview.priceId === plan.id &&
+        this.hasValidVerificationReference(autoPreview) &&
+        !this.isPreviewExpired(autoPreview) &&
+        this.hasValidNumericPreviewAmounts(autoPreview)
+      ) {
+        this.couponCode.set(autoCode);
+        this.couponState.set('verified_applied');
+        this.promoResult.set({
+          valid: true,
+          promoCodeId: autoPreview.promoCodeId ?? undefined,
+          name: autoPreview.promoCodeName ?? autoPreview.promoCode ?? autoCode,
+          percentOff: autoPreview.promoPercentOff ?? null,
+          amountOff: autoPreview.promoAmountOff ?? null,
+          currency: autoPreview.currency,
+          duration: autoPreview.couponDuration ?? undefined,
+          durationInMonths: autoPreview.couponDurationInMonths ?? null,
+        });
+        if (!this.selectedSavedMethod()) {
+          await this.mountAutomaticPaymentElement(plan, autoPreview, seq);
+        } else {
+          this.checkoutPreparing.set(false);
+        }
+        return;
+      }
+      // Silently leave coupon field empty if global promo is ineligible or expired (mobile parity)
+      this.checkoutPreview.set(null);
+      this.checkoutVerificationStatus.set('unverified');
+      this.couponState.set('not_applied');
+    }
+
     const priorPromo = this.promoResult()?.valid ? this.promoResult() : null;
     const appliedPromo = priorPromo
       ? (this.couponCode().trim() || priorPromo.name || null)
@@ -4403,7 +4614,11 @@ export class BillingComponent implements OnInit, OnDestroy {
         this.checkoutPreparing.set(false);
         if (preview?.couponState === 'invalid_or_ineligible') {
           this.couponState.set('invalid_or_ineligible');
-          this.couponError.set(this.i18n.t('PORTAL.BILLING.ERROR_COUPON_INELIGIBLE'));
+          this.couponError.set(
+            preview.errorCode
+              ? this.i18n.t(this.couponErrorKey(preview.errorCode))
+              : this.i18n.t('PORTAL.BILLING.ERROR_COUPON_INELIGIBLE'),
+          );
           await this.refreshCheckoutPreview(plan, null, true);
         } else if (preview?.couponState === 'expired_or_changed' || this.isPreviewExpired(preview)) {
           this.checkoutPreview.set(null);
@@ -4428,6 +4643,9 @@ export class BillingComponent implements OnInit, OnDestroy {
         valid: true,
         promoCodeId: preview.promoCodeId ?? undefined,
         name: preview.promoCodeName ?? preview.promoCode ?? appliedPromo,
+        percentOff: preview.promoPercentOff ?? priorPromo?.percentOff ?? null,
+        amountOff: preview.promoAmountOff ?? priorPromo?.amountOff ?? null,
+        currency: preview.currency,
         duration: preview.couponDuration ?? undefined,
         durationInMonths: preview.couponDurationInMonths ?? null,
       });
@@ -4970,6 +5188,11 @@ export class BillingComponent implements OnInit, OnDestroy {
     plan: StripePlan,
     preview: CheckoutPreviewResult | null,
   ): void {
+    if (preview?.errorCode === 'EXISTING_SUBSCRIPTION_DETECTED') {
+      this.checkoutVerificationStatus.set('mismatch_blocked');
+      this.setTranslatedError('PORTAL.BILLING.ERROR_EXISTING_SUBSCRIPTION_DETECTED');
+      return;
+    }
     const appliedPromo = this.promoResult();
     if (this.isPreviewExpired(preview) || this.checkoutVerificationStatus() === 'expired') {
       this.checkoutVerificationStatus.set('expired');
@@ -5187,10 +5410,11 @@ export class BillingComponent implements OnInit, OnDestroy {
               : null);
 
           if (!this.setupConfirmed()) {
+            const returnUrl = this.buildSubscriptionCheckoutReturnUrl(plan, preview, true, setupIntentId);
             const setupConfirmRes: any = await this.stripeService.confirmSetup(
               this.stripeInstance,
               this.stripeElements,
-              undefined,
+              returnUrl,
               activeSecret,
             );
             const setupErr = setupConfirmRes?.error;
@@ -5227,10 +5451,11 @@ export class BillingComponent implements OnInit, OnDestroy {
           return;
         }
 
+        const returnUrl = this.buildSubscriptionCheckoutReturnUrl(plan, preview, false, null);
         const { error } = await this.stripeService.confirmPayment(
           this.stripeInstance,
           this.stripeElements,
-          undefined,
+          returnUrl,
           activeSecret,
         );
 
@@ -5275,9 +5500,11 @@ export class BillingComponent implements OnInit, OnDestroy {
             : null);
 
         if (!this.setupConfirmed()) {
+          const returnUrl = this.buildSubscriptionCheckoutReturnUrl(plan, preview, true, setupIntentId);
           const setupConfirmRes: any = await this.stripeService.confirmSetup(
             this.stripeInstance,
             this.stripeElements,
+            returnUrl,
           );
           const setupErr = setupConfirmRes?.error;
           const confirmedSetupStatus = setupConfirmRes?.setupIntent?.status;
@@ -5308,7 +5535,12 @@ export class BillingComponent implements OnInit, OnDestroy {
         return;
       }
 
-      const { error } = await this.stripeService.confirmPayment(this.stripeInstance, this.stripeElements);
+      const returnUrl = this.buildSubscriptionCheckoutReturnUrl(plan, preview, false, null);
+      const { error } = await this.stripeService.confirmPayment(
+        this.stripeInstance,
+        this.stripeElements,
+        returnUrl,
+      );
 
       if (error) {
         if (typeof this.stripeService.recordPaymentOutcome === 'function') {
@@ -6097,8 +6329,17 @@ export class BillingComponent implements OnInit, OnDestroy {
 
     if (!isUpgrade && !this.bypassDowngradeCheck) {
       const activePosts = this.postsUsed();
-      if (activePosts > newPlan.maxPosts) {
-        this.downgradeWarning.set({ activePosts, newLimit: newPlan.maxPosts });
+      const targetNameLower = (newPlan.name ?? '').toLowerCase();
+      const configuredNewBase = this.planLimits().find((p) =>
+        targetNameLower.includes((p.productName ?? '').toLowerCase()),
+      )?.max_posts;
+      const newBaseLimit =
+        typeof configuredNewBase === 'number' && configuredNewBase >= 0
+          ? configuredNewBase
+          : newPlan.maxPosts;
+      const effectiveNewLimit = newBaseLimit + this.extraPosts();
+      if (activePosts > effectiveNewLimit) {
+        this.downgradeWarning.set({ activePosts, newLimit: effectiveNewLimit });
         return;
       }
     }
@@ -6514,6 +6755,93 @@ export class BillingComponent implements OnInit, OnDestroy {
     return Boolean(addon && addon.id && typeof addon.amount === 'number');
   }
 
+  hasUnappliedAddonCoupon(): boolean {
+    const trimmed = this.addonCouponCode().trim();
+    if (!trimmed) return false;
+    return !this.addonPromoResult()?.valid;
+  }
+
+  getAddonDiscountAmount(addon: StripeAddonPlan): number {
+    const promo = this.addonPromoResult();
+    if (!promo?.valid || !addon || addon.amount <= 0) return 0;
+    if (typeof promo.percentOff === 'number' && promo.percentOff > 0) {
+      return promo.percentOff >= 100
+        ? addon.amount
+        : Math.min(addon.amount, Math.round(addon.amount * (promo.percentOff / 100)));
+    }
+    if (typeof promo.amountOff === 'number' && promo.amountOff > 0) {
+      return Math.min(addon.amount, Math.round(promo.amountOff));
+    }
+    return 0;
+  }
+
+  getEffectiveAddonAmount(addon: StripeAddonPlan): number {
+    if (!addon || typeof addon.amount !== 'number') return 0;
+    return Math.max(0, addon.amount - this.getAddonDiscountAmount(addon));
+  }
+
+  onAddonCouponCodeChange(value: string): void {
+    const next = value ?? '';
+    this.addonCouponCode.set(next);
+    if (this.addonCouponError()) {
+      this.addonCouponError.set(null);
+    }
+    if (this.addonPromoResult() !== null) {
+      this.addonPromoResult.set(null);
+      if (this.addonPaymentActive() || this.addonClientSecret()) {
+        this.addonClientSecret.set(null);
+        this.addonPaymentIntentId.set(null);
+        this.addonPendingPriceId.set(null);
+        this.cancelAddonPayment();
+      }
+    }
+  }
+
+  async applyAddonPromoCode(): Promise<void> {
+    const code = this.addonCouponCode().trim();
+    if (!code) return;
+    if (this.addonPaymentActive() || this.addonClientSecret()) {
+      this.addonClientSecret.set(null);
+      this.addonPaymentIntentId.set(null);
+      this.addonPendingPriceId.set(null);
+      this.cancelAddonPayment();
+    }
+    this.addonCouponLoading.set(true);
+    this.addonCouponError.set(null);
+    this.addonPromoResult.set(null);
+    try {
+      const addon = this.singlePostPrice();
+      const res = addon?.id
+        ? await this.stripeService.validatePromoCode(code, addon.id)
+        : await this.stripeService.validatePromoCode(code);
+      if (res?.valid) {
+        this.addonPromoResult.set({
+          ...res,
+          name: res.name ?? code,
+        });
+      } else {
+        const errCode = res?.code ?? res?.error ?? null;
+        this.addonCouponError.set(this.i18n.t(this.couponErrorKey(errCode)));
+      }
+    } catch {
+      this.addonCouponError.set(this.i18n.t('PORTAL.BILLING.COUPON_ERROR'));
+    } finally {
+      this.addonCouponLoading.set(false);
+    }
+  }
+
+  removeAddonPromoCode(): void {
+    this.addonPromoResult.set(null);
+    this.addonCouponCode.set('');
+    this.addonCouponError.set(null);
+    if (this.addonPaymentActive() || this.addonClientSecret()) {
+      this.addonClientSecret.set(null);
+      this.addonPaymentIntentId.set(null);
+      this.addonPendingPriceId.set(null);
+      this.cancelAddonPayment();
+    }
+  }
+
   async proceedToAddonPayment(): Promise<void> {
     if (
       this.addonSubmissionInFlight ||
@@ -6524,6 +6852,10 @@ export class BillingComponent implements OnInit, OnDestroy {
       return;
     }
     if (!this.isSinglePostAddonEligible()) return;
+    if (this.hasUnappliedAddonCoupon()) {
+      this.addonCouponError.set(this.i18n.t('PORTAL.BILLING.COUPON_UNAPPLIED_HINT'));
+      return;
+    }
     const addon = this.singlePostPrice();
     if (!addon?.id) return;
 
@@ -6541,7 +6873,12 @@ export class BillingComponent implements OnInit, OnDestroy {
 
       if (!clientSecret) {
         const providerId = this.authService.currentUser?.provider_link?.id;
-        const res = await this.stripeService.createAddonPayment(addon.id, 'single_post', providerId);
+        const promoCodeId = this.addonPromoResult()?.valid
+          ? this.addonPromoResult()?.promoCodeId
+          : undefined;
+        const res = promoCodeId
+          ? await this.stripeService.createAddonPayment(addon.id, 'single_post', providerId, undefined, undefined, promoCodeId)
+          : await this.stripeService.createAddonPayment(addon.id, 'single_post', providerId);
 
         // Path 1: Free add-on activation ({ free: true })
         if (res?.free === true) {
@@ -6702,9 +7039,11 @@ export class BillingComponent implements OnInit, OnDestroy {
     const saveCardForFuture = this.saveAddonCardForFuturePurchases();
 
     try {
+      const addonReturnUrl = this.buildAddonCheckoutReturnUrl();
       const confirmRes: any = await this.stripeService.confirmPayment(
         this.addonStripeInstance,
         this.addonStripeElements,
+        addonReturnUrl,
       );
       const confirmErr = confirmRes?.error;
       const piStatus = confirmRes?.paymentIntent?.status;
@@ -6910,6 +7249,9 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.saveAddonCardForFuturePurchases.set(false);
     this.clearAddonError();
     this.clearAddonCardRemovalWarning();
+    this.addonPromoResult.set(null);
+    this.addonCouponCode.set('');
+    this.addonCouponError.set(null);
     this.selectedSavedMethod.set(null);
 
     // Record payment & add-on activation success first so optional card cleanup
@@ -7257,10 +7599,127 @@ export class BillingComponent implements OnInit, OnDestroy {
     }
   }
 
+  private static readonly CHECKOUT_3DS_CTX_KEY = 'vamo_billing_3ds_ctx';
+  private static readonly PROCESSED_3DS_KEY = 'vamo_processed_3ds_intents';
+
+  private buildSubscriptionCheckoutReturnUrl(
+    plan: StripePlan | null,
+    preview: CheckoutPreviewResult | null,
+    requiresSetup: boolean,
+    setupIntentId: string | null,
+  ): string {
+    try {
+      if (typeof sessionStorage !== 'undefined' && plan) {
+        sessionStorage.setItem(
+          BillingComponent.CHECKOUT_3DS_CTX_KEY,
+          JSON.stringify({
+            kind: 'subscription',
+            priceId: plan.id,
+            planName: plan.name,
+            requiresSetup,
+            setupIntentId: setupIntentId ?? null,
+            approvedAmountDue: preview?.amountDueToday ?? null,
+            currency: preview?.currency ?? plan.currency ?? 'usd',
+            promoCodeId: preview?.promoCodeId ?? null,
+            createdAt: Date.now(),
+          }),
+        );
+      }
+    } catch {
+      // Ignore sessionStorage write errors in restricted browsing contexts
+    }
+    if (typeof this.stripeService.buildPortalReturnUrl === 'function') {
+      return this.stripeService.buildPortalReturnUrl('/app/billing', {
+        checkout_redirect: '1',
+        plan: plan?.id ?? null,
+      });
+    }
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : 'https://business.vamo-app.com';
+    const q = plan?.id ? `?checkout_redirect=1&plan=${encodeURIComponent(plan.id)}` : '?checkout_redirect=1';
+    return `${origin}/app/billing${q}`;
+  }
+
+  private buildAddonCheckoutReturnUrl(): string {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(
+          BillingComponent.CHECKOUT_3DS_CTX_KEY,
+          JSON.stringify({
+            kind: 'single_post',
+            priceId: this.singlePostPrice()?.id ?? null,
+            createdAt: Date.now(),
+          }),
+        );
+      }
+    } catch {
+      // Ignore sessionStorage write errors
+    }
+    if (typeof this.stripeService.buildPortalReturnUrl === 'function') {
+      return this.stripeService.buildPortalReturnUrl('/app/billing', { addon_redirect: 'single_post' });
+    }
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : 'https://business.vamo-app.com';
+    return `${origin}/app/billing?addon_redirect=single_post`;
+  }
+
+  private hasProcessedRedirectIntent(intentId: string): boolean {
+    if (this.processedRedirectIds.has(intentId)) return true;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(BillingComponent.PROCESSED_3DS_KEY);
+        const list: string[] = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) && list.includes(intentId);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return false;
+  }
+
+  private markRedirectIntentProcessed(intentId: string): void {
+    this.processedRedirectIds.add(intentId);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(BillingComponent.PROCESSED_3DS_KEY);
+        const list: string[] = raw ? JSON.parse(raw) : [];
+        const next = Array.isArray(list) ? [...new Set([...list, intentId])].slice(-20) : [intentId];
+        sessionStorage.setItem(BillingComponent.PROCESSED_3DS_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private clearRedirectQueryParams(keys: string[]): void {
+    try {
+      const nullPatch: Record<string, null> = {};
+      for (const k of keys) nullPatch[k] = null;
+      if (typeof this.router?.navigate === 'function') {
+        void this.router.navigate([], {
+          relativeTo: this.route,
+          queryParams: nullPatch,
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
+      }
+    } catch {
+      // Ignore router navigation errors in partial test mocks
+    }
+  }
+
   private async handleCardSetupRedirectIfPresent(): Promise<void> {
     const queryParamMap = this.route.snapshot?.queryParamMap;
     const rawParams = (this.route.snapshot as any)?.queryParams ?? {};
     const cardSetupFlag = queryParamMap?.get('card_setup') ?? rawParams['card_setup'] ?? null;
+    const checkoutRedirectFlag = queryParamMap?.get('checkout_redirect') ?? rawParams['checkout_redirect'] ?? null;
+    const addonRedirectFlag = queryParamMap?.get('addon_redirect') ?? rawParams['addon_redirect'] ?? null;
+    const paymentIntentParam =
+      queryParamMap?.get('payment_intent') ?? rawParams['payment_intent'] ?? null;
     const setupIntentParam =
       queryParamMap?.get('setup_intent') ?? rawParams['setup_intent'] ?? null;
     const redirectStatus =
@@ -7268,7 +7727,29 @@ export class BillingComponent implements OnInit, OnDestroy {
     const useForRenewalsParam =
       queryParamMap?.get('use_for_renewals') ?? rawParams['use_for_renewals'] ?? null;
 
+    // Defer subscription/add-on 3DS callbacks to handleCheckoutRedirectIfPresent()
+    if (checkoutRedirectFlag || addonRedirectFlag || paymentIntentParam) {
+      return;
+    }
+
     if (!cardSetupFlag && !setupIntentParam && !redirectStatus) {
+      return;
+    }
+
+    this.clearRedirectQueryParams([
+      'card_setup',
+      'setup_intent',
+      'setup_intent_client_secret',
+      'redirect_status',
+      'use_for_renewals',
+    ]);
+
+    if (redirectStatus === 'canceled') {
+      this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
+      return;
+    }
+    if (redirectStatus === 'failed') {
+      this.setTranslatedError('PORTAL.BILLING.ERROR_CARD_SETUP_FAILED');
       return;
     }
 
@@ -7280,8 +7761,186 @@ export class BillingComponent implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.hasProcessedRedirectIntent(`card_setup:${setupIntentParam}`)) {
+      return;
+    }
+    this.markRedirectIntentProcessed(`card_setup:${setupIntentParam}`);
+
     const shouldSetRenewal = useForRenewalsParam === '1' || useForRenewalsParam === 'true';
     await this.completeVerifiedCardSetup(setupIntentParam, shouldSetRenewal, false);
+  }
+
+  private async handleCheckoutRedirectIfPresent(): Promise<void> {
+    const queryParamMap = this.route.snapshot?.queryParamMap;
+    const rawParams = (this.route.snapshot as any)?.queryParams ?? {};
+    const cardSetupFlag = queryParamMap?.get('card_setup') ?? rawParams['card_setup'] ?? null;
+    if (cardSetupFlag) return;
+
+    const checkoutRedirectFlag = queryParamMap?.get('checkout_redirect') ?? rawParams['checkout_redirect'] ?? null;
+    const addonRedirectFlag = queryParamMap?.get('addon_redirect') ?? rawParams['addon_redirect'] ?? null;
+    const planParam = queryParamMap?.get('plan') ?? rawParams['plan'] ?? null;
+    const paymentIntentParam = queryParamMap?.get('payment_intent') ?? rawParams['payment_intent'] ?? null;
+    const paymentIntentSecret =
+      queryParamMap?.get('payment_intent_client_secret') ?? rawParams['payment_intent_client_secret'] ?? null;
+    const setupIntentParam = queryParamMap?.get('setup_intent') ?? rawParams['setup_intent'] ?? null;
+    const setupIntentSecret =
+      queryParamMap?.get('setup_intent_client_secret') ?? rawParams['setup_intent_client_secret'] ?? null;
+    const redirectStatus = queryParamMap?.get('redirect_status') ?? rawParams['redirect_status'] ?? null;
+
+    if (
+      !checkoutRedirectFlag &&
+      !addonRedirectFlag &&
+      !paymentIntentParam &&
+      !paymentIntentSecret &&
+      !setupIntentSecret
+    ) {
+      return;
+    }
+
+    // Strip sensitive *_client_secret and callback query params immediately
+    this.clearRedirectQueryParams([
+      'checkout_redirect',
+      'addon_redirect',
+      'plan',
+      'payment_intent',
+      'payment_intent_client_secret',
+      'setup_intent',
+      'setup_intent_client_secret',
+      'redirect_status',
+    ]);
+
+    let storedCtx: any = null;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(BillingComponent.CHECKOUT_3DS_CTX_KEY);
+        storedCtx = raw ? JSON.parse(raw) : null;
+        sessionStorage.removeItem(BillingComponent.CHECKOUT_3DS_CTX_KEY);
+      }
+    } catch {
+      storedCtx = null;
+    }
+
+    if (redirectStatus === 'canceled') {
+      this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
+      return;
+    }
+    if (redirectStatus === 'failed') {
+      this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
+      return;
+    }
+
+    const targetPlanId = planParam ?? storedCtx?.priceId ?? null;
+    const matchedPlan =
+      (targetPlanId ? this.plans().find((p) => p.id === targetPlanId) : null) ??
+      (storedCtx?.planName
+        ? ({
+            id: targetPlanId || 'price_recovered',
+            name: storedCtx.planName,
+            description: '',
+            amount: 0,
+            currency: storedCtx.currency || 'usd',
+            interval: 'month',
+            tier: this.stripeService.tierFromProductName(storedCtx.planName) ?? 'starter',
+            maxPosts: 1,
+            features: [],
+          } as StripePlan)
+        : this.plans()[0] ?? null);
+
+    this.redirectVerifying.set(true);
+    try {
+      // Case 1: SetupIntent redirect ($0 introductory subscription checkout)
+      if (setupIntentParam || setupIntentSecret) {
+        const resolvedSiId =
+          (typeof setupIntentParam === 'string' && setupIntentParam.startsWith('seti_') ? setupIntentParam : null) ??
+          (typeof setupIntentSecret === 'string' && setupIntentSecret.startsWith('seti_') && setupIntentSecret.includes('_secret_')
+            ? setupIntentSecret.split('_secret_')[0]
+            : null);
+        if (!resolvedSiId || !setupIntentSecret || typeof this.stripeService.retrieveSetupIntentStatus !== 'function') {
+          this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
+          return;
+        }
+        if (this.hasProcessedRedirectIntent(`checkout_si:${resolvedSiId}`)) {
+          return;
+        }
+        const siState = await this.stripeService.retrieveSetupIntentStatus(setupIntentSecret);
+        if (siState.error || siState.status !== 'succeeded') {
+          this.setTranslatedError(
+            siState.status === 'canceled'
+              ? 'PORTAL.BILLING.ERROR_3DS_CANCELED'
+              : 'PORTAL.BILLING.ERROR_3DS_FAILED',
+          );
+          return;
+        }
+        this.markRedirectIntentProcessed(`checkout_si:${resolvedSiId}`);
+        if (this.subscription() && ['active', 'trialing'].includes(String(this.subscription()?.status || '').toLowerCase())) {
+          if (matchedPlan) {
+            await this.finalizeSubscriptionSuccess(matchedPlan);
+          }
+          return;
+        }
+        await this.completeSubscriptionFromConfirmedSetup(resolvedSiId, matchedPlan, null);
+        return;
+      }
+
+      // Case 2: PaymentIntent redirect (paid subscription or single-post add-on)
+      if (paymentIntentParam || paymentIntentSecret) {
+        const resolvedPiId =
+          (typeof paymentIntentParam === 'string' && paymentIntentParam.startsWith('pi_') ? paymentIntentParam : null) ??
+          (typeof paymentIntentSecret === 'string' && paymentIntentSecret.startsWith('pi_') && paymentIntentSecret.includes('_secret_')
+            ? paymentIntentSecret.split('_secret_')[0]
+            : null);
+        if (!resolvedPiId || !paymentIntentSecret || typeof this.stripeService.retrievePaymentIntentStatus !== 'function') {
+          this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
+          return;
+        }
+        if (this.hasProcessedRedirectIntent(`checkout_pi:${resolvedPiId}`)) {
+          return;
+        }
+        const piState = await this.stripeService.retrievePaymentIntentStatus(paymentIntentSecret);
+        if (piState.error || !piState.status) {
+          this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
+          return;
+        }
+        if (piState.status === 'processing') {
+          this.setTranslatedError('PORTAL.BILLING.ERROR_PAYMENT_PENDING');
+          return;
+        }
+        if (piState.status === 'canceled') {
+          this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_CANCELED');
+          return;
+        }
+        if (piState.status !== 'succeeded') {
+          this.setTranslatedError('PORTAL.BILLING.ERROR_3DS_FAILED');
+          return;
+        }
+
+        this.markRedirectIntentProcessed(`checkout_pi:${resolvedPiId}`);
+        const isAddon = addonRedirectFlag === 'single_post' || storedCtx?.kind === 'single_post';
+        if (isAddon) {
+          this.addonPaymentConfirmed.set(true);
+          await this.applyAndFinalizeSinglePostAddon();
+          return;
+        }
+
+        const user = this.authService.currentUser;
+        if (user?.email) {
+          await this.loadSubscription(user.email);
+        }
+        const subStatus = String(this.subscription()?.status || '').toLowerCase();
+        if (['active', 'trialing'].includes(subStatus) && matchedPlan) {
+          await this.finalizeSubscriptionSuccess(matchedPlan);
+          return;
+        }
+        this.setTranslatedError('PORTAL.BILLING.ERROR_PAYMENT_PENDING');
+        return;
+      }
+
+      this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
+    } catch {
+      this.setTranslatedError('PORTAL.BILLING.ERROR_VERIFICATION_UNAVAILABLE');
+    } finally {
+      this.redirectVerifying.set(false);
+    }
   }
 
   async setCardAsRenewal(pm: SavedPaymentMethod): Promise<void> {

@@ -62,6 +62,8 @@ export interface CheckoutPreviewResult {
   promoCodeName?: string | null;
   couponDuration?: CouponDurationType | null;
   couponDurationInMonths?: number | null;
+  promoPercentOff?: number | null;
+  promoAmountOff?: number | null;
   expiresAt?: number | null;
   isEstimated?: boolean;
   amountSource?: 'client_estimate' | 'server_invoice_preview' | 'unavailable';
@@ -268,12 +270,22 @@ export interface SetDefaultPaymentMethodResult {
 
 export interface PromoResult {
   valid: boolean;
+  code?: string;
+  error?: string;
   promoCodeId?: string;
   name?: string;
   percentOff?: number | null;
   amountOff?: number | null;
+  currency?: string | null;
   duration?: string | null;
   durationInMonths?: number | null;
+}
+
+export interface CheckoutPromoConfig {
+  checkout_promo_code: string | null;
+  checkout_promo_note_en?: string | null;
+  checkout_promo_note_es?: string | null;
+  checkout_promo_note_fr?: string | null;
 }
 
 export interface StripePlan {
@@ -479,9 +491,10 @@ export const CANONICAL_TIER_FEATURES: Record<'starter' | 'basic' | 'advanced', {
     maxPosts: 8,
     features: [
       'Up to 8 active posts (events or activities)',
+      'VAMO app, website, and social media promotion',
       'Priority placement in search and category discovery',
       'Direct bookings and reservations',
-      'Priority consideration for promotional opportunities',
+      'Priority consideration for available promotional opportunities',
       'Basic campaign analytics',
     ],
   },
@@ -801,10 +814,12 @@ export class StripeService {
     }
   }
 
-  async validatePromoCode(code: string): Promise<PromoResult> {
+  async validatePromoCode(code: string, priceId?: string | null): Promise<PromoResult> {
     const cleanCode = (code ?? '').trim();
+    const cleanPriceId = typeof priceId === 'string' && priceId.trim() ? priceId.trim() : null;
     this.auditService.record('promotion_submitted', {
       promotionCode: cleanCode,
+      ...(cleanPriceId ? { priceId: cleanPriceId } : {}),
     });
     const flowId = runtimeConfig.stripeValidatePromoFlow;
     if (!flowId || !cleanCode) {
@@ -814,7 +829,8 @@ export class StripeService {
       });
       return { valid: false };
     }
-    const data = await this.flowPost(flowId, { code: cleanCode });
+    const payload = cleanPriceId ? { code: cleanCode, priceId: cleanPriceId } : { code: cleanCode };
+    const data = await this.flowPost(flowId, payload);
     const res: PromoResult = data?.extract_promo ?? data ?? { valid: false };
     if (res?.valid) {
       this.auditService.record('promotion_validation_succeeded', {
@@ -824,7 +840,7 @@ export class StripeService {
     } else {
       this.auditService.record('promotion_validation_failed', {
         promotionCode: cleanCode,
-        reason: 'INVALID_OR_INELIGIBLE',
+        reason: res?.code || res?.error || 'INVALID_OR_INELIGIBLE',
       });
     }
     return res;
@@ -924,8 +940,27 @@ export class StripeService {
         planName: resolvedPlanName,
       };
 
-      // Case A: Standard checkout without promotion code (client-side plan total prior to Stripe PaymentIntent creation)
+      // Case A: Standard checkout without promotion code
       if (!cleanPromoCode) {
+        if (runtimeConfig.stripePreviewInvoiceFlow) {
+          const invoicePreview = await this.previewInvoice({ priceId: cleanPriceId });
+          if (
+            invoicePreview.errorCode === 'SAME_PLAN' ||
+            invoicePreview.mode === 'upgrade' ||
+            invoicePreview.mode === 'downgrade'
+          ) {
+            return this.buildExistingSubscriptionBlockedPreview(enrichedRequest, null);
+          }
+          if (!invoicePreview.ok || invoicePreview.amountDueNow === null) {
+            return this.buildUnavailablePreviewResult(
+              enrichedRequest,
+              null,
+              invoicePreview.errorCode || 'PREVIEW_INVOICE_UNAVAILABLE',
+            );
+          }
+          return this.buildServerInvoiceVerifiedPreview(enrichedRequest, invoicePreview, null);
+        }
+
         const expiresAt = Date.now() + 10 * 60 * 1000;
         const verificationRef = `dref_${cleanPriceId}_nopromo_${resolvedSubtotal}_${resolvedCurrency}_${expiresAt}`;
         this.verifiedPreviewsByRef.set(verificationRef, {
@@ -995,8 +1030,36 @@ export class StripeService {
       }
 
       try {
-        const raw = await this.flowPost(promoFlowId, { code: cleanPromoCode });
-        return this.normalizeCheckoutPreviewResponse(raw, enrichedRequest, cleanPromoCode);
+        const raw = await this.flowPost(promoFlowId, { code: cleanPromoCode, priceId: cleanPriceId });
+        const promoPreview = this.normalizeCheckoutPreviewResponse(raw, enrichedRequest, cleanPromoCode);
+        if (!promoPreview.verified || !runtimeConfig.stripePreviewInvoiceFlow) {
+          return promoPreview;
+        }
+        const invoicePreview = await this.previewInvoice({
+          priceId: cleanPriceId,
+          promotionCode: promoPreview.promoCodeId ?? cleanPromoCode,
+        });
+        if (
+          invoicePreview.errorCode === 'SAME_PLAN' ||
+          invoicePreview.mode === 'upgrade' ||
+          invoicePreview.mode === 'downgrade'
+        ) {
+          return this.buildExistingSubscriptionBlockedPreview(enrichedRequest, cleanPromoCode);
+        }
+        if (!invoicePreview.ok || invoicePreview.amountDueNow === null) {
+          return this.buildUnavailablePreviewResult(
+            enrichedRequest,
+            cleanPromoCode,
+            invoicePreview.errorCode || 'PREVIEW_INVOICE_UNAVAILABLE',
+            {
+              promoCodeId: promoPreview.promoCodeId,
+              promoCodeName: promoPreview.promoCodeName,
+              couponDuration: promoPreview.couponDuration,
+              couponDurationInMonths: promoPreview.couponDurationInMonths,
+            },
+          );
+        }
+        return this.buildServerInvoiceVerifiedPreview(enrichedRequest, invoicePreview, promoPreview);
       } catch {
         this.auditService.record('promotion_validation_failed', {
           priceId: cleanPriceId,
@@ -1016,6 +1079,176 @@ export class StripeService {
     } finally {
       this.inFlightCheckoutPreviews.delete(lockKey);
     }
+  }
+
+  private buildExistingSubscriptionBlockedPreview(
+    request: CheckoutPreviewRequest,
+    cleanPromoCode: string | null,
+  ): CheckoutPreviewResult {
+    const defaultSubtotal =
+      typeof request.planAmount === 'number' && Number.isFinite(request.planAmount) && request.planAmount >= 0
+        ? request.planAmount
+        : 0;
+    const defaultCurrency = (request.planCurrency || 'usd').toLowerCase();
+    const defaultInterval = request.planInterval || 'month';
+    return {
+      verified: false,
+      verificationStatus: 'mismatch_blocked',
+      couponState: cleanPromoCode ? 'verification_unavailable' : 'not_applied',
+      verificationReference: null,
+      priceId: (request.priceId ?? '').trim(),
+      planName: request.planName || '',
+      interval: defaultInterval,
+      currency: defaultCurrency,
+      subtotal: defaultSubtotal,
+      discountAmount: 0,
+      tax: 0,
+      amountDueToday: defaultSubtotal,
+      renewalAmount: null,
+      renewalInterval: defaultInterval,
+      promoCode: cleanPromoCode,
+      promoCodeId: null,
+      promoCodeName: null,
+      couponDuration: null,
+      couponDurationInMonths: null,
+      expiresAt: null,
+      isEstimated: false,
+      amountSource: 'unavailable',
+      eligibilityVerified: false,
+      serverAuthenticatedReference: false,
+      errorCode: 'EXISTING_SUBSCRIPTION_DETECTED',
+      message: 'An existing subscription is already associated with this account.',
+    };
+  }
+
+  private buildServerInvoiceVerifiedPreview(
+    request: CheckoutPreviewRequest,
+    invoicePreview: StripeInvoicePreviewResponse,
+    promoPreview: CheckoutPreviewResult | null,
+  ): CheckoutPreviewResult {
+    const cleanPriceId = (request.priceId ?? '').trim();
+    const fallbackSubtotal =
+      typeof request.planAmount === 'number' && Number.isFinite(request.planAmount) && request.planAmount >= 0
+        ? request.planAmount
+        : 0;
+    const subtotal =
+      typeof invoicePreview.subtotal === 'number' && invoicePreview.subtotal > 0
+        ? invoicePreview.subtotal
+        : fallbackSubtotal;
+    const discountAmount =
+      typeof invoicePreview.discount === 'number' && invoicePreview.discount >= 0
+        ? invoicePreview.discount
+        : 0;
+    const tax = typeof invoicePreview.tax === 'number' && invoicePreview.tax >= 0 ? invoicePreview.tax : 0;
+    const amountDueToday = Math.max(0, Math.round(invoicePreview.amountDueNow ?? subtotal));
+    const currency = (invoicePreview.currency || request.planCurrency || 'usd').toLowerCase();
+    const interval = request.planInterval || 'month';
+    const planName = request.planName || '';
+
+    // Guard: if a promo was requested, Stripe upcoming invoice must actually apply a discount
+    if (promoPreview && discountAmount <= 0 && amountDueToday >= subtotal) {
+      return {
+        ...promoPreview,
+        verified: false,
+        verificationStatus: 'unverified',
+        couponState: 'invalid_or_ineligible',
+        verificationReference: null,
+        subtotal,
+        discountAmount: 0,
+        tax,
+        amountDueToday: subtotal,
+        promoCodeId: null,
+        isEstimated: false,
+        amountSource: 'unavailable',
+        eligibilityVerified: false,
+        serverAuthenticatedReference: false,
+        errorCode: 'NOT_REDEEMABLE',
+        message: 'Promotion code is not applicable to this plan or account.',
+      };
+    }
+
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const promoId = promoPreview?.promoCodeId ?? null;
+    const verificationRef = `sref_${cleanPriceId}_${promoId ?? 'nopromo'}_${amountDueToday}_${currency}_${expiresAt}`;
+    const couponDuration = promoPreview?.couponDuration ?? null;
+    const couponDurationInMonths = promoPreview?.couponDurationInMonths ?? null;
+    const renewalAmount =
+      typeof invoicePreview.nextAmount === 'number' && invoicePreview.nextAmount >= 0
+        ? invoicePreview.nextAmount
+        : promoPreview?.renewalAmount ?? subtotal;
+
+    this.verifiedPreviewsByRef.set(verificationRef, {
+      priceId: cleanPriceId,
+      subtotal,
+      discountAmount,
+      amountDueToday,
+      currency,
+      promoCode: promoPreview?.promoCode ?? null,
+      promoCodeId: promoId,
+      couponDuration,
+      couponDurationInMonths,
+      expiresAt,
+      isEstimated: false,
+      amountSource: 'server_invoice_preview',
+      eligibilityVerified: true,
+      serverAuthenticatedReference: true,
+    });
+
+    this.auditService.record('invoice_preview_created', {
+      priceId: cleanPriceId,
+      promotionCode: promoPreview?.promoCode ?? null,
+      promotionCodeId: promoId,
+      verificationReference: verificationRef,
+      currency,
+      approvedAmount: amountDueToday,
+      discountAmount,
+      customerRef: request.customerRef ?? null,
+      businessRef: request.businessRef ?? null,
+    });
+
+    this.auditService.record('amount_displayed_for_approval', {
+      priceId: cleanPriceId,
+      promotionCode: promoPreview?.promoCode ?? null,
+      promotionCodeId: promoId,
+      verificationReference: verificationRef,
+      currency,
+      approvedAmount: amountDueToday,
+      discountAmount,
+      customerRef: request.customerRef ?? null,
+      businessRef: request.businessRef ?? null,
+      reason: 'SERVER_INVOICE_PREVIEW',
+    });
+
+    return {
+      verified: true,
+      verificationStatus: 'verified',
+      couponState: promoPreview ? 'verified_applied' : 'not_applied',
+      verificationReference: verificationRef,
+      priceId: cleanPriceId,
+      planName,
+      interval,
+      currency,
+      subtotal,
+      discountAmount,
+      tax,
+      amountDueToday,
+      renewalAmount,
+      renewalInterval: interval,
+      promoCode: promoPreview?.promoCode ?? null,
+      promoCodeId: promoId,
+      promoCodeName: promoPreview?.promoCodeName ?? null,
+      couponDuration,
+      couponDurationInMonths,
+      promoPercentOff: promoPreview?.promoPercentOff ?? null,
+      promoAmountOff: promoPreview?.promoAmountOff ?? null,
+      expiresAt,
+      isEstimated: false,
+      amountSource: 'server_invoice_preview',
+      eligibilityVerified: true,
+      serverAuthenticatedReference: true,
+      errorCode: null,
+      message: null,
+    };
   }
 
   private buildUnavailablePreviewResult(
@@ -1095,7 +1328,9 @@ export class StripeService {
       ? body.errorCode
       : typeof body.code === 'string'
         ? body.code
-        : null;
+        : typeof body.error === 'string'
+          ? body.error
+          : null;
 
     // Check plan/currency/minimum-amount/redemption/customer restrictions if present in response.
     // Missing eligibility inputs (such as missing request.productId when appliesToProducts is present)
@@ -1178,6 +1413,7 @@ export class StripeService {
     // Case 1: Promotion code was submitted and rejected as invalid or ineligible
     const isExplicitlyInvalidPromo =
       Boolean(cleanPromoCode) &&
+      effectiveErrorCode !== 'NOT_VERIFIED' &&
       (body.couponState === 'invalid_or_ineligible' ||
         body.valid === false ||
         body.promoValid === false ||
@@ -1530,6 +1766,8 @@ export class StripeService {
       promoCodeName: cleanPromoCode ? promoCodeName : null,
       couponDuration: cleanPromoCode ? couponDuration : null,
       couponDurationInMonths: cleanPromoCode ? couponDurationInMonths : null,
+      promoPercentOff: cleanPromoCode ? percentOff : null,
+      promoAmountOff: cleanPromoCode ? amountOff : null,
       expiresAt,
       isEstimated,
       amountSource,
@@ -2670,25 +2908,47 @@ export class StripeService {
     return { stripe, elements: this.cardSetupElements };
   }
 
+  buildPortalReturnUrl(
+    path: string = '/app/billing',
+    query?: Record<string, string | null | undefined>,
+  ): string {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : 'https://business.vamo-app.com';
+    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    const url = new URL(cleanPath, origin);
+    if (query) {
+      for (const [k, v] of Object.entries(query)) {
+        if (v !== null && v !== undefined && String(v).length > 0) {
+          url.searchParams.set(k, String(v));
+        }
+      }
+    }
+    return url.toString();
+  }
+
   async confirmPayment(
     stripe: Stripe,
     elements: StripeElements,
     returnUrl?: string,
     clientSecret?: string,
-  ): Promise<{ error?: any }> {
+  ): Promise<{ error?: any; paymentIntent?: any }> {
     const cleanSecret = typeof clientSecret === 'string' ? clientSecret.trim() : '';
+    const resolvedReturnUrl =
+      returnUrl && returnUrl.trim() ? returnUrl.trim() : this.buildPortalReturnUrl('/app/billing', { checkout_redirect: '1' });
     if (cleanSecret) {
       return stripe.confirmPayment({
         elements,
         clientSecret: cleanSecret,
         redirect: 'if_required',
-        confirmParams: returnUrl ? { return_url: returnUrl } : undefined,
+        confirmParams: { return_url: resolvedReturnUrl },
       });
     }
     return stripe.confirmPayment({
       elements,
       redirect: 'if_required',
-      confirmParams: returnUrl ? { return_url: returnUrl } : undefined,
+      confirmParams: { return_url: resolvedReturnUrl },
     });
   }
 
@@ -2697,39 +2957,95 @@ export class StripeService {
     elements: StripeElements,
     returnUrl?: string,
     clientSecret?: string,
-  ): Promise<{ error?: any }> {
+  ): Promise<{ error?: any; setupIntent?: any }> {
     const cleanSecret = typeof clientSecret === 'string' ? clientSecret.trim() : '';
+    const resolvedReturnUrl =
+      returnUrl && returnUrl.trim() ? returnUrl.trim() : this.buildPortalReturnUrl('/app/billing', { checkout_redirect: '1' });
     if (cleanSecret) {
       return stripe.confirmSetup({
         elements,
         clientSecret: cleanSecret,
         redirect: 'if_required',
-        confirmParams: returnUrl ? { return_url: returnUrl } : undefined,
+        confirmParams: { return_url: resolvedReturnUrl },
       });
     }
     return stripe.confirmSetup({
       elements,
       redirect: 'if_required',
-      confirmParams: returnUrl ? { return_url: returnUrl } : undefined,
+      confirmParams: { return_url: resolvedReturnUrl },
     });
   }
 
   async confirmWithSavedMethod(
     clientSecret: string,
     paymentMethodId: string,
-  ): Promise<{ error?: any }> {
+    returnUrl?: string,
+  ): Promise<{ error?: any; paymentIntent?: any }> {
     const stripe = await this.getStripe();
     if (!stripe) throw new Error('Stripe failed to initialize.');
-    return stripe.confirmCardPayment(clientSecret, { payment_method: paymentMethodId });
+    return stripe.confirmCardPayment(clientSecret, {
+      payment_method: paymentMethodId,
+      ...(returnUrl ? { return_url: returnUrl } : {}),
+    });
   }
 
   async confirmSetupWithSavedMethod(
     clientSecret: string,
     paymentMethodId: string,
-  ): Promise<{ error?: any }> {
+    returnUrl?: string,
+  ): Promise<{ error?: any; setupIntent?: any }> {
     const stripe = await this.getStripe();
     if (!stripe) throw new Error('Stripe failed to initialize.');
-    return stripe.confirmCardSetup(clientSecret, { payment_method: paymentMethodId });
+    return stripe.confirmCardSetup(clientSecret, {
+      payment_method: paymentMethodId,
+      ...(returnUrl ? { return_url: returnUrl } : {}),
+    });
+  }
+
+  async retrievePaymentIntentStatus(
+    clientSecret: string,
+  ): Promise<{ id: string | null; status: string | null; amount: number | null; currency: string | null; error?: any }> {
+    const cleanSecret = typeof clientSecret === 'string' ? clientSecret.trim() : '';
+    if (!cleanSecret) {
+      return { id: null, status: null, amount: null, currency: null };
+    }
+    const stripe = await this.getStripe();
+    if (!stripe) throw new Error('Stripe failed to initialize.');
+    const res: any = await stripe.retrievePaymentIntent(cleanSecret);
+    const pi = res?.paymentIntent;
+    return {
+      id: typeof pi?.id === 'string' ? pi.id : null,
+      status: typeof pi?.status === 'string' ? pi.status : null,
+      amount: typeof pi?.amount === 'number' ? pi.amount : null,
+      currency: typeof pi?.currency === 'string' ? pi.currency.toLowerCase() : null,
+      ...(res?.error ? { error: res.error } : {}),
+    };
+  }
+
+  async retrieveSetupIntentStatus(
+    clientSecret: string,
+  ): Promise<{ id: string | null; status: string | null; paymentMethodId: string | null; error?: any }> {
+    const cleanSecret = typeof clientSecret === 'string' ? clientSecret.trim() : '';
+    if (!cleanSecret) {
+      return { id: null, status: null, paymentMethodId: null };
+    }
+    const stripe = await this.getStripe();
+    if (!stripe) throw new Error('Stripe failed to initialize.');
+    const res: any = await stripe.retrieveSetupIntent(cleanSecret);
+    const si = res?.setupIntent;
+    const rawPm = si?.payment_method;
+    const pmId =
+      typeof rawPm === 'string'
+        ? rawPm
+        : typeof rawPm?.id === 'string'
+          ? rawPm.id
+          : null;
+    return {
+      id: typeof si?.id === 'string' ? si.id : null,
+      status: typeof si?.status === 'string' ? si.status : null,
+      paymentMethodId: pmId,
+      ...(res?.error ? { error: res.error } : {}),
+    };
   }
 
   async getSubscription(email: string): Promise<StripeSubscription | null> {
@@ -2743,6 +3059,35 @@ export class StripeService {
       return { ...sub, schedule: data.schedule };
     }
     return sub;
+  }
+
+  async getCheckoutPromo(): Promise<CheckoutPromoConfig | null> {
+    try {
+      const result = await directusClient.request(
+        readItems('settings' as any, {
+          limit: 1,
+          fields: [
+            'checkout_promo_code',
+            'checkout_promo_note_en',
+            'checkout_promo_note_es',
+            'checkout_promo_note_fr',
+          ],
+          sort: ['id'],
+        } as any),
+      );
+      const row: any = Array.isArray(result) ? result[0] : result;
+      if (typeof row?.checkout_promo_code === 'string' && row.checkout_promo_code.trim()) {
+        return {
+          checkout_promo_code: row.checkout_promo_code.trim(),
+          checkout_promo_note_en: row.checkout_promo_note_en ?? null,
+          checkout_promo_note_es: row.checkout_promo_note_es ?? null,
+          checkout_promo_note_fr: row.checkout_promo_note_fr ?? null,
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   async getPlanLimits(): Promise<{ productName: string; max_posts: number }[]> {
