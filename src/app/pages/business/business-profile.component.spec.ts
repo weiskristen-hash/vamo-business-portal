@@ -406,19 +406,69 @@ describe('BusinessProfileComponent', () => {
       i18nService.setLang('en');
     });
 
-    it('localizes missing completeness items dynamically', async () => {
+    it('localizes missing completeness items dynamically from saved provider data without mutating on unsaved edits', async () => {
       await fixture.whenStable();
-      component.form.update((f) => ({ ...f, logo: null, wa_number: '' }));
+      const initialScore = component.completeness();
+      // Unsaved form edits must NOT change saved completeness score
+      component.form.update((f) => ({ ...f, logo: null, description: '' }));
+      expect(component.completeness()).toBe(initialScore);
+
+      // Saved provider missing logo and contact info updates completeness and localizes dynamically
+      const incompleteSaved = { ...component.provider()!, logo: null, phone: '', wa_number: '', email: '' };
+      component.provider.set(incompleteSaved);
 
       i18nService.setLang('en');
       expect(component.missingItems()).toContain('Upload a brand logo');
-      expect(component.missingItems()).toContain('Add WhatsApp number for inquiries');
+      expect(component.missingItems()).toContain('Add contact information');
 
       i18nService.setLang('es');
-      expect(component.missingItems()).toContain('Sube un logotipo de tu marca');
-      expect(component.missingItems()).toContain('Añade número de WhatsApp para consultas');
+      expect(component.missingItems()).toContain('Sube el logo de tu negocio');
+      expect(component.missingItems()).toContain('Agrega información de contacto');
 
       i18nService.setLang('en');
+    });
+
+    it('syncs ProfileCompletenessService on successful save, logo upload, and gallery removal, but not on failed save', async () => {
+      await fixture.whenStable();
+      const incompleteSaved = { ...component.provider()!, logo: null, description: '' };
+      component.provider.set(incompleteSaved);
+      component.profileCompletenessService.syncSavedProvider(incompleteSaved);
+      expect(component.profileCompletenessService.completeness()?.percentage).toBe(78);
+
+      // Failed save leaves saved completeness untouched
+      businessServiceSpy.updateProvider.mockRejectedValueOnce(new Error('Save failed'));
+      component.form.update((f) => ({ ...f, description: 'New valid description for business' }));
+      await component.saveProfile();
+      expect(component.profileCompletenessService.completeness()?.percentage).toBe(78);
+
+      // Successful logo upload immediately refreshes saved completeness
+      businessServiceSpy.updateProviderLogo.mockResolvedValueOnce('new-logo-id');
+      const logoFile = new File(['img'], 'logo.png', { type: 'image/png' });
+      await component.handleLogoFiles([logoFile]);
+      expect(component.profileCompletenessService.completeness()?.percentage).toBe(89);
+
+      // Successful gallery removal recalculates completeness when last image is removed
+      businessServiceSpy.removeProviderImage.mockResolvedValueOnce(undefined);
+      const firstImg = component.provider()!.images![0];
+      component.provider.set({ ...component.provider()!, images: [firstImg] });
+      component.form.update((f) => ({ ...f, images: [firstImg] }));
+      await component.removeGalleryImage(firstImg, 0);
+      expect(component.profileCompletenessService.completeness()?.missing.map((m) => m.id)).toContain('images');
+    });
+
+    it('scrolls to and focuses the target field via scrollToProfileSection without marking the form dirty', async () => {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const descEl = document.getElementById('field-desc') as HTMLTextAreaElement;
+      expect(descEl).toBeTruthy();
+      const scrollSpy = vi.fn();
+      const focusSpy = vi.spyOn(descEl, 'focus');
+      descEl.scrollIntoView = scrollSpy;
+
+      component.scrollToProfileSection('section-identity', 'field-desc');
+      expect(scrollSpy).toHaveBeenCalled();
+      expect(focusSpy).toHaveBeenCalled();
+      expect(component.isDirty()).toBe(false);
     });
 
     it('preserves unsaved form edits, dirty state, and untouched fields when switching language', async () => {

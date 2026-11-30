@@ -1,10 +1,13 @@
-import { Component, OnInit, inject, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, ChangeDetectorRef } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessService } from '../../core/services/business.service';
 import { CustomerErrorService } from '../../core/services/customer-error.service';
 import { SubscriptionStatusService } from '../../core/services/subscription-status.service';
+import { ProfileCompletenessService } from '../../core/services/profile-completeness.service';
+import { ProfileCompletenessCardComponent } from '../../shared/components/profile-completeness-card/profile-completeness-card.component';
 import { I18nService, BUSINESS_TYPES } from '../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { VamoUser } from '../../core/models/user.model';
@@ -23,7 +26,7 @@ import {
 @Component({
   selector: 'app-overview',
   standalone: true,
-  imports: [CommonModule, RouterModule, TranslatePipe],
+  imports: [CommonModule, RouterModule, TranslatePipe, ProfileCompletenessCardComponent],
   template: `
     <div class="overview-page">
       <!-- Loading State -->
@@ -131,6 +134,26 @@ import {
                 {{ subStatus().cardStatusDisplay }}
               </span>
             </div>
+          </div>
+        </section>
+
+        <!-- Dashboard To-Do Section (automatically hidden when profile is 100% complete) -->
+        <section
+          *ngIf="dashboardTodos().length > 0"
+          class="todo-section"
+          [attr.aria-label]="'PORTAL.COMPLETENESS.TODO_SECTION_TITLE' | translate"
+        >
+          <div class="section-heading">
+            <h2 class="section-title">{{ 'PORTAL.COMPLETENESS.TODO_SECTION_TITLE' | translate }}</h2>
+            <span class="section-subtitle">{{ 'PORTAL.COMPLETENESS.TODO_SECTION_SUBTITLE' | translate }}</span>
+          </div>
+          <div class="todo-list">
+            <app-profile-completeness-card
+              *ngFor="let todo of dashboardTodos(); trackBy: trackByTodoId"
+              [completeness]="todo.completeness"
+              mode="dashboard-todo"
+              [showCompletedState]="false"
+            ></app-profile-completeness-card>
           </div>
         </section>
 
@@ -555,6 +578,19 @@ import {
       color: var(--vamo-text-muted);
     }
 
+    /* Dashboard To-Do Section */
+    .todo-section {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .todo-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
     .actions-grid {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
@@ -836,7 +872,7 @@ import {
     }
   `],
 })
-export class OverviewComponent implements OnInit {
+export class OverviewComponent implements OnInit, OnDestroy {
   authService = inject(AuthService);
   businessService = inject(BusinessService);
   customerErrorService = inject(CustomerErrorService);
@@ -845,7 +881,12 @@ export class OverviewComponent implements OnInit {
   router = inject(Router);
   cdr = inject(ChangeDetectorRef);
 
+  profileCompletenessService = inject(ProfileCompletenessService);
+
   readonly subStatus = this.subStatusService.status;
+  readonly profileCompleteness = this.profileCompletenessService.completeness;
+  readonly dashboardTodos = this.profileCompletenessService.dashboardTodos;
+  private userSub: Subscription | null = null;
 
   user: VamoUser | null = null;
   provider: Provider | null = null;
@@ -895,9 +936,36 @@ export class OverviewComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    if (this.authService.user$ && typeof this.authService.user$.subscribe === 'function') {
+      this.userSub = this.authService.user$.subscribe((nextUser) => {
+        const nextProviderId = nextUser?.provider_link?.id || null;
+        if (nextProviderId && nextProviderId !== this.provider?.id && this.hasInitialized) {
+          this.user = nextUser ?? null;
+          this.provider = nextUser?.provider_link || null;
+          void this.profileCompletenessService.loadForProvider(nextProviderId).then((full) => {
+            if (full && full.id === nextProviderId) {
+              this.provider = full;
+              this.cdr.markForCheck();
+            }
+          });
+          this.cdr.markForCheck();
+        } else if (!nextProviderId && this.hasInitialized) {
+          this.profileCompletenessService.reset();
+        }
+      });
+    }
     if (!this.hasInitialized) {
       this.loadData();
     }
+  }
+
+  ngOnDestroy(): void {
+    this.userSub?.unsubscribe();
+    this.userSub = null;
+  }
+
+  trackByTodoId(_index: number, todo: { id: string }): string {
+    return todo.id;
   }
 
   async loadData(): Promise<void> {
@@ -920,6 +988,12 @@ export class OverviewComponent implements OnInit {
       }
 
       void this.subStatusService.refresh();
+      void this.profileCompletenessService.loadForProvider(providerId).then((fullProvider) => {
+        if (fullProvider && fullProvider.id === providerId) {
+          this.provider = fullProvider;
+          this.cdr.markForCheck();
+        }
+      });
 
       const events = await this.businessService.getEventsForProvider(providerId);
       this.stats = this.businessService.calculateStats(events);

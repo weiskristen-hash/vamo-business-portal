@@ -894,6 +894,41 @@ export const enTranslations: Record<string, any> = {
       "STAY_SIGNED_IN": "Stay signed in",
       "SIGN_OUT_BTN": "Sign out"
     },
+    "COMPLETENESS": {
+      "TITLE": "Profile Completeness",
+      "TODO_SECTION_TITLE": "To-Do",
+      "TODO_SECTION_SUBTITLE": "Recommended next steps for your business",
+      "TODO_BADGE": "To-Do",
+      "TODO_TITLE": "Complete your business profile",
+      "TODO_DESC": "Help customers discover your business and connect with you on VAMO.",
+      "SUGGESTED_IMPROVEMENTS": "Suggested Improvements",
+      "COMPLETE_CTA": "Complete My Profile",
+      "COMPLETE_TITLE": "Your business profile is complete!",
+      "REMAINING_ONE": "1 improvement remaining",
+      "REMAINING_MANY": "{{count}} improvements remaining",
+      "ITEMS": {
+        "LOGO": "Brand logo",
+        "IMAGES": "Gallery photos",
+        "NAME": "Business name",
+        "BUSINESS_TYPE": "Business category",
+        "DESCRIPTION": "Business description",
+        "LOCATION": "Business location",
+        "CONTACT": "Contact information",
+        "OPENING_TIMES": "Business hours",
+        "ONLINE_PRESENCE": "Social media or business link"
+      },
+      "SUGGESTIONS": {
+        "LOGO": "Upload a brand logo",
+        "IMAGES": "Add at least one gallery photo",
+        "NAME": "Add your business name",
+        "BUSINESS_TYPE": "Select your business category",
+        "DESCRIPTION": "Add your business description",
+        "LOCATION": "Add your business location",
+        "CONTACT": "Add contact information",
+        "OPENING_TIMES": "Add your business hours",
+        "ONLINE_PRESENCE": "Add a social media or business link"
+      }
+    },
     "OVERVIEW": {
       "LOADING_TITLE": "Loading your business workspace…",
       "LOADING_DESC": "Loading your business workspace…",
