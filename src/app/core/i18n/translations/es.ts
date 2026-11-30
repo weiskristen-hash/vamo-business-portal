@@ -894,6 +894,41 @@ export const esTranslations: Record<string, any> = {
       "STAY_SIGNED_IN": "Mantener sesión",
       "SIGN_OUT_BTN": "Cerrar sesión"
     },
+    "COMPLETENESS": {
+      "TITLE": "Perfil completado",
+      "TODO_SECTION_TITLE": "Pendientes",
+      "TODO_SECTION_SUBTITLE": "Próximos pasos recomendados para tu negocio",
+      "TODO_BADGE": "Pendiente",
+      "TODO_TITLE": "Completa el perfil de tu negocio",
+      "TODO_DESC": "Ayuda a los clientes a descubrir tu negocio y conectar contigo en VAMO.",
+      "SUGGESTED_IMPROVEMENTS": "Mejoras sugeridas",
+      "COMPLETE_CTA": "Completar mi perfil",
+      "COMPLETE_TITLE": "¡El perfil de tu negocio está completo!",
+      "REMAINING_ONE": "Falta 1 mejora",
+      "REMAINING_MANY": "Faltan {{count}} mejoras",
+      "ITEMS": {
+        "LOGO": "Logo del negocio",
+        "IMAGES": "Fotos de galería",
+        "NAME": "Nombre del negocio",
+        "BUSINESS_TYPE": "Categoría del negocio",
+        "DESCRIPTION": "Descripción del negocio",
+        "LOCATION": "Ubicación del negocio",
+        "CONTACT": "Información de contacto",
+        "OPENING_TIMES": "Horarios de atención",
+        "ONLINE_PRESENCE": "Red social o enlace del negocio"
+      },
+      "SUGGESTIONS": {
+        "LOGO": "Sube el logo de tu negocio",
+        "IMAGES": "Agrega al menos una foto a la galería",
+        "NAME": "Agrega el nombre de tu negocio",
+        "BUSINESS_TYPE": "Selecciona la categoría de tu negocio",
+        "DESCRIPTION": "Agrega la descripción de tu negocio",
+        "LOCATION": "Agrega la ubicación de tu negocio",
+        "CONTACT": "Agrega información de contacto",
+        "OPENING_TIMES": "Agrega tus horarios de atención",
+        "ONLINE_PRESENCE": "Agrega una red social o enlace del negocio"
+      }
+    },
     "OVERVIEW": {
       "LOADING_TITLE": "Cargando tu espacio de negocio…",
       "LOADING_DESC": "Cargando tu espacio de negocio…",

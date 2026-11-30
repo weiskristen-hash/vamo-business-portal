@@ -1,7 +1,7 @@
 import { Component, OnInit, AfterViewInit, OnDestroy, ViewChild, ElementRef, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterModule } from '@angular/router';
+import { ActivatedRoute, RouterModule } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessService } from '../../core/services/business.service';
 import { CustomerErrorService } from '../../core/services/customer-error.service';
@@ -10,6 +10,11 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { Provider, OpeningHour } from '../../core/models/provider.model';
 import { Area } from '../../core/models/event.model';
 import { PhoneInputComponent } from '../../shared/components/phone-input/phone-input.component';
+import {
+  ProfileCompletenessService,
+  evaluateProfileCompleteness,
+} from '../../core/services/profile-completeness.service';
+import { ProfileCompletenessCardComponent } from '../../shared/components/profile-completeness-card/profile-completeness-card.component';
 import { isValidPhone, getWhatsAppUrl } from '../../core/utils/phone';
 import {
   isFileDragEvent,
@@ -32,7 +37,7 @@ export interface OfferingOption {
 @Component({
   selector: 'app-business-profile',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, PhoneInputComponent],
+  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, PhoneInputComponent, ProfileCompletenessCardComponent],
   template: `
     <div class="profile-container">
       <!-- ── Loading State ─────────────────────────────────────────────── -->
@@ -221,6 +226,7 @@ export interface OfferingOption {
 
               <!-- Logo Upload & Preview -->
               <div
+                id="field-logo"
                 class="logo-row"
                 [class.drag-over]="isLogoDragOver()"
                 [class.dropzone-disabled]="uploadingLogo() || saving()"
@@ -288,7 +294,7 @@ export interface OfferingOption {
               </div>
 
               <!-- Gallery Images -->
-              <div class="gallery-wrapper">
+              <div id="field-gallery" class="gallery-wrapper">
                 <div class="gallery-header">
                   <div>
                     <h3 class="gallery-title">{{ 'PORTAL.PROFILE.GALLERY_TITLE' | translate }}</h3>
@@ -823,34 +829,14 @@ export interface OfferingOption {
 
           <!-- ── Right Column: Sticky Sidebar Widgets ──────────────────── -->
           <aside class="sidebar-column">
-            <!-- Profile Completeness Card -->
-            <div class="card completeness-card">
-              <div class="completeness-header">
-                <h3 class="completeness-title">{{ 'PORTAL.PROFILE.COMPLETENESS_TITLE' | translate }}</h3>
-                <span class="completeness-score">{{ completeness() }}%</span>
-              </div>
-
-              <div class="progress-track">
-                <div
-                  class="progress-fill"
-                  [style.width.%]="completeness()"
-                ></div>
-              </div>
-
-              <p class="completeness-hint">
-                {{ completeness() === 100 ? ('PORTAL.PROFILE.COMPLETENESS_HINT_100' | translate) : ('PORTAL.PROFILE.COMPLETENESS_HINT_INCOMPLETE' | translate) }}
-              </p>
-
-              <div *ngIf="missingItems().length > 0" class="missing-checklist">
-                <span class="checklist-heading">{{ 'PORTAL.PROFILE.IMPROVEMENTS_HEADING' | translate }}</span>
-                <ul>
-                  <li *ngFor="let item of missingItems()">
-                    <span class="bullet">+</span>
-                    <span>{{ item }}</span>
-                  </li>
-                </ul>
-              </div>
-            </div>
+            <!-- Unified Saved-Profile Completeness Card -->
+            <app-profile-completeness-card
+              [completeness]="savedCompleteness()"
+              mode="profile"
+              [showCompletedState]="true"
+              [handleNavigationExternally]="true"
+              (selectImprovement)="scrollToProfileSection($event.sectionId, $event.focusElementId)"
+            ></app-profile-completeness-card>
 
             <!-- Mobile App Listing Card Preview -->
             <div class="card preview-card">
@@ -2079,6 +2065,8 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
   authService = inject(AuthService);
   businessService = inject(BusinessService);
   customerErrorService = inject(CustomerErrorService);
+  profileCompletenessService = inject(ProfileCompletenessService);
+  private route = inject(ActivatedRoute, { optional: true });
   i18n = inject(I18nService);
 
   loading = signal(true);
@@ -2265,38 +2253,17 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
   });
 
   // ── Profile Completeness Computation ────────────────────────────────
-  completeness = computed(() => {
-    const f = this.form();
-    const checks = [
-      !!f.name?.trim(),
-      !!f.business_type,
-      !!f.description?.trim(),
-      !!f.address?.trim(),
-      !!f.city?.trim(),
-      !!f.logo,
-      (f.images?.length || 0) > 0,
-      !!f.phone?.trim(),
-      !!f.wa_number?.trim(),
-      !!f.email?.trim(),
-      !!f.location?.coordinates,
-      (f.opening_times?.length || 0) > 0,
-    ];
-    const passed = checks.filter(Boolean).length;
-    return Math.round((passed / checks.length) * 100);
-  });
+  /** Saved-data profile completeness evaluation (never mutates on unsaved or failed edits). */
+  savedCompleteness = computed(() => evaluateProfileCompleteness(this.provider()));
+
+  completeness = computed(() => this.savedCompleteness()?.percentage ?? 0);
 
   missingItems = computed(() => {
-    const f = this.form();
     // Read lang signal to guarantee reactivity on language switch
     this.i18n.lang();
-    const missing: string[] = [];
-    if (!f.logo) missing.push(this.i18n.t('PORTAL.PROFILE.MISSING_LOGO'));
-    if (!f.images?.length) missing.push(this.i18n.t('PORTAL.PROFILE.MISSING_GALLERY'));
-    if (!f.wa_number?.trim()) missing.push(this.i18n.t('PORTAL.PROFILE.MISSING_WHATSAPP'));
-    if (!f.city?.trim()) missing.push(this.i18n.t('PORTAL.PROFILE.MISSING_CITY'));
-    if (!f.location?.coordinates) missing.push(this.i18n.t('PORTAL.PROFILE.MISSING_COORDS'));
-    if (!f.instagram?.trim() && !f.google_business_link?.trim()) missing.push(this.i18n.t('PORTAL.PROFILE.MISSING_SOCIAL'));
-    return missing;
+    return (this.savedCompleteness()?.suggestedImprovements ?? []).map((item) =>
+      this.i18n.t(item.actionKey)
+    );
   });
 
   async ngOnInit(): Promise<void> {
@@ -2393,6 +2360,7 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
       // Fetch full provider record with expanded media
       const fullProvider = await this.businessService.getProviderById(providerLink.id);
       this.provider.set(fullProvider);
+      this.profileCompletenessService.syncSavedProvider(fullProvider);
 
       this.populateForm(fullProvider);
     } catch (err: any) {
@@ -2401,6 +2369,7 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
       this.loading.set(false);
       if (this.provider() && !this.destroyed) {
         this.scheduleMapInit(50);
+        this.applyContextualFocusFromRoute();
       }
     }
   }
@@ -2955,6 +2924,12 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
     try {
       const fileId = await this.businessService.updateProviderLogo(this.form().id, file);
       this.form.update((f) => ({ ...f, logo: { id: fileId } }));
+      const currentSaved = this.provider();
+      if (currentSaved) {
+        const updatedSaved: Provider = { ...currentSaved, logo: { id: fileId } };
+        this.provider.set(updatedSaved);
+        this.profileCompletenessService.syncSavedProvider(updatedSaved);
+      }
       this.markDirty();
     } catch (err: any) {
       this.saveError.set(this.customerErrorService.toCustomerMessage(err, 'upload'));
@@ -3061,6 +3036,7 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
       if (this.form().id) {
         const refreshed = await this.businessService.getProviderById(this.form().id);
         this.provider.set(refreshed);
+        this.profileCompletenessService.syncSavedProvider(refreshed);
         this.form.update((f) => ({
           ...f,
           images: [...(refreshed.images || [])],
@@ -3090,6 +3066,21 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
     if (this.form().id && (fid || junctionId)) {
       try {
         await this.businessService.removeProviderImage(this.form().id, fid, junctionId);
+        const currentSaved = this.provider();
+        if (currentSaved) {
+          const remainingSaved = (currentSaved.images || []).filter((savedImg: any) => {
+            const savedFid =
+              typeof savedImg?.directus_files_id === 'object'
+                ? savedImg.directus_files_id?.id
+                : (savedImg?.directus_files_id || savedImg?.id);
+            if (junctionId && (savedImg as any)?.id === junctionId) return false;
+            if (fid && savedFid === fid) return false;
+            return true;
+          });
+          const updatedSaved: Provider = { ...currentSaved, images: remainingSaved };
+          this.provider.set(updatedSaved);
+          this.profileCompletenessService.syncSavedProvider(updatedSaved);
+        }
       } catch (err) {
         this.saveError.set(this.customerErrorService.toCustomerMessage(err, 'delete'));
       }
@@ -3260,6 +3251,7 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
       };
 
       this.provider.set(consolidatedProvider);
+      this.profileCompletenessService.syncSavedProvider(consolidatedProvider);
       this.populateForm(consolidatedProvider);
       this.saveSuccess.set(true);
       this.isDirty.set(false);
@@ -3272,6 +3264,43 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
       this.saveError.set(this.customerErrorService.toCustomerMessage(err, 'save'));
     } finally {
       this.saving.set(false);
+    }
+  }
+
+  // ── Contextual Section Scrolling & Focus ────────────────────────────────
+  private applyContextualFocusFromRoute(): void {
+    const params = this.route?.snapshot?.queryParamMap;
+    if (!params) return;
+    const sectionId = params.get('section');
+    const focusId = params.get('focus');
+    if (sectionId || focusId) {
+      setTimeout(() => {
+        if (!this.destroyed) {
+          this.scrollToProfileSection(sectionId, focusId);
+        }
+      }, 80);
+    }
+  }
+
+  scrollToProfileSection(sectionId?: string | null, focusElementId?: string | null): void {
+    if (typeof document === 'undefined') return;
+    const targetEl = (focusElementId ? document.getElementById(focusElementId) : null)
+      || (sectionId ? document.getElementById(sectionId) : null);
+    if (!targetEl) return;
+
+    if (typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    const focusable = targetEl.matches('input, textarea, select, button, [tabindex]')
+      ? targetEl
+      : (targetEl.querySelector('input:not([type="file"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]') as HTMLElement | null);
+    if (focusable && typeof focusable.focus === 'function') {
+      try {
+        focusable.focus({ preventScroll: true });
+      } catch {
+        focusable.focus();
+      }
     }
   }
 

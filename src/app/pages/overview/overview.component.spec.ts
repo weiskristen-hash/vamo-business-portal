@@ -418,5 +418,68 @@ describe('OverviewComponent', () => {
       const timeRec = component.formatTimeWindow(recurringEvent);
       expect(timeRec).toBe('All Day');
     });
+
+    it('renders Dashboard To-Do when business profile is incomplete, removes it at 100%, and restores it if incomplete again', async () => {
+      fixture = TestBed.createComponent(OverviewComponent);
+      component = fixture.componentInstance;
+      await component.loadData();
+      fixture.detectChanges();
+
+      // Simulate incomplete saved provider
+      component.profileCompletenessService.syncSavedProvider({
+        id: 'prov-1',
+        name: 'Beach Club',
+        business_type: 'bar',
+        description: '',
+        address: 'Playa Bonita',
+        phone: '+18095550101',
+        logo: null,
+        images: [],
+        opening_times: [],
+      });
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('.todo-section')).toBeTruthy();
+      expect(el.querySelectorAll('app-profile-completeness-card').length).toBe(1);
+      expect(el.querySelector('.pcc-percent-value')?.textContent?.trim()).toBe('44%');
+
+      // Complete the profile -> To-Do section automatically disappears
+      component.profileCompletenessService.syncSavedProvider({
+        id: 'prov-1',
+        name: 'Beach Club',
+        business_type: 'bar',
+        description: 'Oceanfront cocktails and music.',
+        address: 'Playa Bonita',
+        phone: '+18095550101',
+        instagram: '@beachclub',
+        logo: { id: 'logo-1' },
+        images: [{ directus_files_id: { id: 'img-1' } }],
+        opening_times: [{ day: 'friday', opens_at: '10:00', closes_at: '23:00', closed: false }],
+      });
+      fixture.detectChanges();
+
+      expect(component.dashboardTodos().length).toBe(0);
+      expect(el.querySelector('.todo-section')).toBeNull();
+
+      // Profile becomes incomplete again -> To-Do automatically restored
+      component.profileCompletenessService.syncSavedProvider({
+        id: 'prov-1',
+        name: 'Beach Club',
+        business_type: 'bar',
+        description: 'Oceanfront cocktails and music.',
+        address: 'Playa Bonita',
+        phone: '+18095550101',
+        instagram: '@beachclub',
+        logo: null,
+        images: [{ directus_files_id: { id: 'img-1' } }],
+        opening_times: [{ day: 'friday', opens_at: '10:00', closes_at: '23:00', closed: false }],
+      });
+      fixture.detectChanges();
+
+      expect(component.dashboardTodos().length).toBe(1);
+      expect(el.querySelector('.todo-section')).toBeTruthy();
+      expect(el.querySelector('.pcc-percent-value')?.textContent?.trim()).toBe('89%');
+    });
   });
 });
