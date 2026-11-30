@@ -114,7 +114,7 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
       flex: 1;
       overflow-y: auto;
       overflow-x: hidden;
-      padding: 32px 36px 48px;
+      padding: 20px 28px 36px;
     }
 
     .content-wrapper {
@@ -153,7 +153,13 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
       }
 
       .shell-content {
-        padding: 20px 16px 36px;
+        padding: 14px 12px 28px;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .shell-content {
+        padding: 12px 10px 24px;
       }
     }
 
