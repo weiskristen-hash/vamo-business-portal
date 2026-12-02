@@ -335,7 +335,7 @@ import {
     .overview-page {
       display: flex;
       flex-direction: column;
-      gap: 32px;
+      gap: 18px;
     }
 
     /* States */
@@ -390,7 +390,8 @@ import {
     .overview-content {
       display: flex;
       flex-direction: column;
-      gap: 32px;
+      gap: 18px;
+      min-width: 0;
     }
 
     /* Header */
@@ -398,7 +399,8 @@ import {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 28px 32px;
+      gap: 16px;
+      padding: 18px 24px;
       background: var(--vamo-surface);
       border: 1px solid var(--vamo-border);
       border-radius: var(--vamo-radius-md);
@@ -408,13 +410,15 @@ import {
     .header-left {
       display: flex;
       align-items: center;
-      gap: 20px;
+      gap: 14px;
+      min-width: 0;
+      flex: 1;
     }
 
     .business-brand-avatar {
-      width: 58px;
-      height: 58px;
-      border-radius: 14px;
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
       overflow: hidden;
       background: var(--vamo-surface-subtle);
       border: 2px solid var(--vamo-border);
@@ -441,23 +445,27 @@ import {
     .greeting-meta {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 2px;
+      min-width: 0;
     }
 
     .greeting-title {
-      font-size: 1.65rem;
+      font-size: 1.45rem;
       font-weight: 800;
       letter-spacing: -0.02em;
       color: var(--vamo-text);
       line-height: 1.2;
+      overflow-wrap: anywhere;
     }
 
     .greeting-subtitle {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-size: 0.92rem;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      font-size: 0.88rem;
       color: var(--vamo-text-secondary);
+      line-height: 1.35;
     }
 
     .business-name-badge {
@@ -476,16 +484,17 @@ import {
     /* Summary Grid */
     .summary-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 20px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
     }
 
     .summary-card {
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 16px;
-      padding: 22px;
+      gap: 10px;
+      padding: 14px 16px;
+      min-width: 0;
       background: var(--vamo-surface);
       border: 1px solid var(--vamo-border);
       border-radius: var(--vamo-radius-md);
@@ -527,17 +536,18 @@ import {
     }
 
     .summary-value {
-      font-size: 2.2rem;
+      font-size: 1.85rem;
       font-weight: 800;
       color: var(--vamo-text);
       letter-spacing: -0.02em;
-      line-height: 1;
+      line-height: 1.05;
     }
 
     .tier-value {
-      font-size: 1.45rem;
+      font-size: 1.25rem;
       letter-spacing: -0.01em;
       color: var(--vamo-primary);
+      overflow-wrap: anywhere;
     }
 
     .tier-value-inactive {
@@ -556,33 +566,44 @@ import {
 
     /* Quick Actions */
     .section-heading {
-      margin-bottom: 16px;
+      margin-bottom: 10px;
     }
 
     .section-heading-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 16px;
+      gap: 12px;
+      margin-bottom: 10px;
     }
 
     .section-title {
-      font-size: 1.2rem;
+      font-size: 1.12rem;
       font-weight: 800;
       color: var(--vamo-text);
       letter-spacing: -0.01em;
+      line-height: 1.25;
     }
 
     .section-subtitle {
-      font-size: 0.84rem;
+      font-size: 0.82rem;
       color: var(--vamo-text-muted);
+      line-height: 1.35;
     }
 
     /* Dashboard To-Do Section */
     .todo-section {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 8px;
+    }
+
+    .todo-section .section-heading {
+      margin-bottom: 0;
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 2px 10px;
     }
 
     .todo-list {
@@ -831,33 +852,76 @@ import {
     }
 
     /* Responsive Breakpoints */
-    @media (max-width: 1200px) {
+    @media (max-width: 1100px) {
       .summary-grid {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
       .actions-grid {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
 
     @media (max-width: 768px) {
+      .overview-page,
+      .overview-content {
+        gap: 14px;
+      }
       .overview-header {
         flex-direction: column;
-        align-items: flex-start;
-        gap: 20px;
-        padding: 20px;
+        align-items: stretch;
+        gap: 12px;
+        padding: 14px 16px;
+      }
+      .business-brand-avatar {
+        width: 42px;
+        height: 42px;
+        border-radius: 10px;
+      }
+      .greeting-title {
+        font-size: 1.25rem;
+      }
+      .greeting-subtitle {
+        font-size: 0.82rem;
       }
       .header-right {
         width: 100%;
       }
       .create-cta {
         width: 100%;
+        min-height: 42px;
+        padding: 9px 16px;
       }
       .summary-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .summary-card {
+        padding: 12px 13px;
+        gap: 8px;
+      }
+      .summary-label {
+        font-size: 0.72rem;
+        letter-spacing: 0.04em;
+      }
+      .summary-value {
+        font-size: 1.55rem;
+      }
+      .tier-value {
+        font-size: 1.08rem;
+      }
+      .summary-footer .badge {
+        white-space: normal;
+        line-height: 1.25;
+        font-size: 0.72rem;
+        padding: 3px 8px;
       }
       .actions-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .action-card {
+        padding: 14px;
+        gap: 10px;
       }
       .post-row {
         padding: 14px 16px;
@@ -868,6 +932,33 @@ import {
         width: 100%;
         justify-content: flex-end;
         margin-top: 4px;
+      }
+    }
+
+    @media (max-width: 420px) {
+      .actions-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 340px) {
+      .overview-header {
+        padding: 12px 13px;
+      }
+      .summary-grid {
+        gap: 8px;
+      }
+      .summary-card {
+        padding: 10px 11px;
+      }
+      .summary-label {
+        font-size: 0.68rem;
+      }
+      .summary-value {
+        font-size: 1.4rem;
+      }
+      .tier-value {
+        font-size: 0.96rem;
       }
     }
   `],

@@ -142,13 +142,13 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
     }
 
     .pcc-card {
-      padding: 20px 22px;
+      padding: 16px 18px;
       background: var(--vamo-surface, #ffffff);
       border: 1px solid var(--vamo-border, #e2e8f0);
-      border-radius: var(--vamo-radius-lg, 22px);
+      border-radius: var(--vamo-radius-md, 14px);
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 10px;
       position: relative;
       overflow: hidden;
     }
@@ -167,7 +167,7 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
       display: flex;
       align-items: flex-start;
       justify-content: space-between;
-      gap: 16px;
+      gap: 12px;
     }
 
     .pcc-heading-group {
@@ -210,23 +210,24 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
     }
 
     .pcc-main-title {
-      font-size: 1.12rem;
+      font-size: 1.05rem;
       font-weight: 700;
       color: var(--vamo-text, #0f172a);
       margin: 0;
-      line-height: 1.3;
+      line-height: 1.25;
     }
 
     .pcc-percent-block {
       display: flex;
       flex-direction: column;
       align-items: flex-end;
+      text-align: right;
       gap: 2px;
       flex-shrink: 0;
     }
 
     .pcc-percent-value {
-      font-size: 1.45rem;
+      font-size: 1.35rem;
       font-weight: 800;
       line-height: 1;
       background: var(--vamo-gradient-brand, linear-gradient(135deg, #F93CAD 0%, #8070C0 50%, #0AB2DC 100%));
@@ -234,13 +235,14 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
       -webkit-text-fill-color: transparent;
       background-clip: text;
       font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
 
     .pcc-remaining-pill {
       font-size: 0.72rem;
       font-weight: 600;
       color: var(--vamo-text-muted, #475569);
-      white-space: nowrap;
+      line-height: 1.25;
     }
 
     .pcc-progress-track {
@@ -269,12 +271,12 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
     .pcc-suggestions {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
     }
 
     .pcc-suggestions-label {
       margin: 0;
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.06em;
@@ -286,17 +288,22 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
       margin: 0;
       padding: 0;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-      gap: 8px;
+      grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+      gap: 6px;
+    }
+
+    .pcc-card--profile .pcc-suggestions-list {
+      grid-template-columns: 1fr;
     }
 
     .pcc-suggestion-item {
       width: 100%;
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 9px 12px;
-      border-radius: var(--vamo-radius-md, 14px);
+      gap: 9px;
+      min-height: 40px;
+      padding: 7px 11px;
+      border-radius: var(--vamo-radius-sm, 8px);
       border: 1px solid var(--vamo-border, #e2e8f0);
       background: var(--vamo-background, #f8fafc);
       color: var(--vamo-text, #0f172a);
@@ -347,13 +354,15 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
       display: flex;
       align-items: center;
       justify-content: flex-end;
-      padding-top: 2px;
+      padding-top: 0;
     }
 
     .pcc-cta-btn {
       display: inline-flex;
       align-items: center;
       gap: 8px;
+      padding: 8px 18px;
+      min-height: 40px;
     }
 
     /* Compact Completed Banner */
@@ -407,12 +416,19 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
       flex-shrink: 0;
     }
 
-    @media (max-width: 640px) {
+    @media (max-width: 768px) {
       .pcc-card {
-        padding: 16px;
-        gap: 12px;
+        padding: 14px 15px;
+        gap: 10px;
       }
 
+      .pcc-suggestion-item {
+        min-height: 44px;
+        padding: 9px 12px;
+      }
+    }
+
+    @media (max-width: 640px) {
       .pcc-suggestions-list {
         grid-template-columns: 1fr;
       }
@@ -423,6 +439,25 @@ import { TranslatePipe } from '../../../core/i18n/translate.pipe';
 
       .pcc-cta-btn {
         width: 100%;
+        min-height: 44px;
+      }
+    }
+
+    @media (max-width: 360px) {
+      .pcc-card {
+        padding: 12px 13px;
+      }
+
+      .pcc-header {
+        gap: 8px;
+      }
+
+      .pcc-percent-value {
+        font-size: 1.2rem;
+      }
+
+      .pcc-remaining-pill {
+        font-size: 0.68rem;
       }
     }
   `],
