@@ -5,7 +5,7 @@ import { runtimeConfig } from '../config/runtime-config';
 import { AuthService } from './auth.service';
 import { I18nService } from '../i18n/i18n.service';
 import { CheckoutAuditService } from './checkout-audit.service';
-import { readItems } from '@directus/sdk';
+import { readItems, readSingleton } from '@directus/sdk';
 import { directusClient } from '../directus/directus-client';
 
 export type CouponVerificationState =
@@ -321,6 +321,56 @@ export interface BoostAvailabilitySlot {
 export interface BoostAvailability {
   mainBanner: BoostAvailabilitySlot;
   whatsHot: BoostAvailabilitySlot;
+}
+
+export interface FeaturedStartRange {
+  from: string;
+  to: string;
+}
+
+export interface FeaturedPackageOption {
+  priceId: string;
+  weeks: number;
+  months: number;
+  amount: number;
+  currency: string;
+  available: boolean;
+  earliestStart: string | null;
+  latestStart: string | null;
+  startRanges: FeaturedStartRange[];
+}
+
+export interface FeaturedPackageOffer {
+  enabled: boolean;
+  reason?: string;
+  today?: string;
+  eventEnd?: string | null;
+  endsWithBanner?: boolean;
+  options: FeaturedPackageOption[];
+}
+
+export interface FeaturedPackageCreateResult {
+  packageId: string;
+  clientSecret: string;
+  paymentIntentId: string;
+  bannerStart: string;
+  bannerEnd: string;
+  amount: number;
+  currency: string;
+}
+
+export interface FeaturedPackageConfirmResult {
+  status: 'active' | 'paid' | 'pending';
+  bannerStart?: string;
+  bannerEnd?: string;
+}
+
+export class FeaturedPackageSlotTakenError extends Error {
+  readonly code = 'SLOT_TAKEN' as const;
+  constructor(message: string = 'Selected dates are no longer available.') {
+    super(message);
+    this.name = 'FeaturedPackageSlotTakenError';
+  }
 }
 
 export type PlanChangeOutcomeStatus =
@@ -661,7 +711,13 @@ export class StripeService {
     const res = await this.flowPost(flowId, {});
     const stripeBody = res?.data ?? res;
     return (stripeBody?.data ?? stripeBody ?? [])
-      .filter((price: any) => price.active && price.unit_amount > 0 && !price.recurring)
+      .filter(
+        (price: any) =>
+          price.active &&
+          price.unit_amount > 0 &&
+          !price.recurring &&
+          !price.metadata?.vamo_package,
+      )
       .sort((a: any, b: any) => a.unit_amount - b.unit_amount)
       .map((price: any) => ({
         id: price.id,
@@ -812,6 +868,126 @@ export class StripeService {
     } finally {
       this.inFlightApplyAddons.delete(lockKey);
     }
+  }
+
+  private inFlightFeaturedPayments = new Map<string, Promise<FeaturedPackageCreateResult>>();
+
+  /**
+   * Reads Directus `settings.featured_package_enabled` rollout toggle.
+   * Fails closed (false) if settings cannot be read or the field is missing.
+   */
+  async getFeaturedPackageEnabled(): Promise<boolean> {
+    try {
+      const settings: any = await directusClient.request(
+        (readSingleton as any)('settings', {
+          fields: ['featured_package_enabled'],
+        }),
+      );
+      return Boolean(settings?.featured_package_enabled);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Fetches authoritative Featured Event Package pricing, durations, and available date ranges
+   * from Directus flow `fe0a0001-0000-4000-8000-000000000000`.
+   */
+  async getFeaturedPackageOffer(eventId: string): Promise<FeaturedPackageOffer> {
+    const flowId = runtimeConfig.featuredPackageOfferFlow;
+    if (!flowId) {
+      return { enabled: false, reason: 'disabled', options: [] };
+    }
+    const cleanEventId = (eventId ?? '').trim();
+    if (!cleanEventId) {
+      return { enabled: false, reason: 'missing_event', options: [] };
+    }
+    const res = await this.flowPost(flowId, { eventId: cleanEventId });
+    return {
+      enabled: Boolean(res?.enabled),
+      reason: res?.reason,
+      today: res?.today,
+      eventEnd: res?.eventEnd ?? null,
+      endsWithBanner: Boolean(res?.endsWithBanner),
+      options: Array.isArray(res?.options) ? res.options : [],
+    };
+  }
+
+  /**
+   * Creates a one-time Featured Event Package PaymentIntent and 20-minute slot hold
+   * via Directus flow `fe0a0002-0000-4000-8000-000000000000`.
+   * Deduplicates concurrent calls for the same (eventId, priceId, startDate) tuple to prevent double charges.
+   */
+  async createFeaturedPackagePayment(
+    eventId: string,
+    priceId: string,
+    startDate: string,
+  ): Promise<FeaturedPackageCreateResult> {
+    const flowId = runtimeConfig.featuredPackageCreateFlow;
+    if (!flowId) {
+      throw new Error('Featured Event Package checkout is not configured.');
+    }
+    const cleanEventId = (eventId ?? '').trim();
+    const cleanPriceId = (priceId ?? '').trim();
+    const cleanStart = (startDate ?? '').trim();
+    const lockKey = `${cleanEventId}|${cleanPriceId}|${cleanStart}`;
+
+    const existing = this.inFlightFeaturedPayments.get(lockKey);
+    if (existing) {
+      return existing;
+    }
+
+    const execution = (async (): Promise<FeaturedPackageCreateResult> => {
+      const res = await this.flowPost(flowId, {
+        eventId: cleanEventId,
+        priceId: cleanPriceId,
+        startDate: cleanStart,
+        acceptTerms: true,
+      });
+
+      if (res?.code === 'SLOT_TAKEN' || res?.error === 'SLOT_TAKEN') {
+        throw new FeaturedPackageSlotTakenError(res?.message || 'Selected dates are no longer available.');
+      }
+
+      if (!res?.clientSecret || !res?.packageId) {
+        throw new Error(res?.message || res?.error || 'Could not initiate Featured Event Package payment.');
+      }
+
+      return {
+        packageId: String(res.packageId),
+        clientSecret: String(res.clientSecret),
+        paymentIntentId: String(res.paymentIntentId || ''),
+        bannerStart: String(res.bannerStart || cleanStart),
+        bannerEnd: String(res.bannerEnd || ''),
+        amount: Number(res.amount ?? 0),
+        currency: String(res.currency || 'usd'),
+      };
+    })();
+
+    this.inFlightFeaturedPayments.set(lockKey, execution);
+    try {
+      return await execution;
+    } finally {
+      this.inFlightFeaturedPayments.delete(lockKey);
+    }
+  }
+
+  /**
+   * Verifies Stripe PaymentIntent settlement and activates/schedules the Featured Event Package
+   * via Directus flow `fe0a0003-0000-4000-8000-000000000000`.
+   */
+  async confirmFeaturedPackage(packageId: string): Promise<FeaturedPackageConfirmResult> {
+    const flowId = runtimeConfig.featuredPackageConfirmFlow;
+    if (!flowId) {
+      throw new Error('Featured Event Package confirmation is not configured.');
+    }
+    const res = await this.flowPost(flowId, { packageId: (packageId ?? '').trim() });
+    const status = res?.status === 'active' || res?.status === 'paid' ? res.status : 'pending';
+    return {
+      status,
+      bannerStart: res?.bannerStart,
+      bannerEnd: res?.bannerEnd,
+    };
   }
 
   async validatePromoCode(code: string, priceId?: string | null): Promise<PromoResult> {

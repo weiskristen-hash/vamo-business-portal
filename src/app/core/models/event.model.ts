@@ -75,8 +75,28 @@ export interface VamoEvent {
   boost_scheduled_start?: string | null;
   boost_scheduled_type?: 'main_banner' | 'whats_hot' | 'both' | null;
   addon_expires_at?: string | null;
+  featured_package?: string | FeaturedPackageRecord | null;
   date_created?: string;
   date_updated?: string;
+}
+
+export type FeaturedPackageStatus = 'pending' | 'paid' | 'active' | 'ended' | 'expired' | 'duplicate';
+
+export interface FeaturedPackageRecord {
+  id: string;
+  status: FeaturedPackageStatus;
+  provider?: string | { id: string } | null;
+  event?: string | { id: string; name?: string; startDate?: string | null; endDate?: string | null } | null;
+  weeks: number;
+  banner_start: string;
+  banner_end: string;
+  ends_with_banner?: boolean;
+  price_id?: string | null;
+  amount?: number | null;
+  currency?: string | null;
+  payment_intent?: string | null;
+  hold_expires_at?: string | null;
+  date_created?: string | null;
 }
 
 export interface OrderedEventImage {

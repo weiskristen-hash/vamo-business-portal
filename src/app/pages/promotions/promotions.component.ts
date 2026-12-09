@@ -294,19 +294,22 @@ interface PartialSuccessState {
                   <p class="placement-desc">{{ 'PORTAL.PROMOTIONS.MAIN_BANNER_DESC' | translate }}</p>
                   
                   <div class="placement-footer-row">
-                    <span *ngIf="selectedEventHasMainBanner()" class="status-chip chip-active">
+                    <span *ngIf="selectedEventHasFeaturedPackage()" class="status-chip chip-active" data-testid="main-banner-featured-package-chip">
+                      ✓ {{ 'PORTAL.PROMOTIONS.INCLUDED_IN_FEATURED_PACKAGE' | translate }}
+                    </span>
+                    <span *ngIf="!selectedEventHasFeaturedPackage() && selectedEventHasMainBanner()" class="status-chip chip-active">
                       ✓ {{ 'PORTAL.PROMOTIONS.ALREADY_ACTIVE_ON_EVENT' | translate }}
                     </span>
-                    <span *ngIf="!selectedEventHasMainBanner() && (isPaymentConfirmed('main_banner') || isActivationPending('main_banner'))" class="status-chip chip-warning">
+                    <span *ngIf="!selectedEventHasFeaturedPackage() && !selectedEventHasMainBanner() && (isPaymentConfirmed('main_banner') || isActivationPending('main_banner'))" class="status-chip chip-warning">
                       ⏳ {{ 'PORTAL.PROMOTIONS.STATUS_ACTIVATION_PENDING' | translate }}
                     </span>
-                    <span *ngIf="!selectedEventHasMainBanner() && !isPaymentConfirmed('main_banner') && !isActivationPending('main_banner') && mainBannerFull()" class="status-chip chip-sold-out">
+                    <span *ngIf="!selectedEventHasFeaturedPackage() && !selectedEventHasMainBanner() && !isPaymentConfirmed('main_banner') && !isActivationPending('main_banner') && mainBannerFull()" class="status-chip chip-sold-out">
                       {{ 'PORTAL.PROMOTIONS.SOLD_OUT' | translate }}
                       <span *ngIf="mainBannerNextDate()" class="sold-out-date">
                         ({{ 'PORTAL.PROMOTIONS.SOLD_OUT_NEXT_DATE' | translate: { date: (mainBannerNextDate() | date:'mediumDate') } }})
                       </span>
                     </span>
-                    <span *ngIf="!selectedEventHasMainBanner() && !isPaymentConfirmed('main_banner') && !isActivationPending('main_banner') && !mainBannerFull() && mainBannerSlotsLeft() !== null" class="status-chip chip-slots">
+                    <span *ngIf="!selectedEventHasFeaturedPackage() && !selectedEventHasMainBanner() && !isPaymentConfirmed('main_banner') && !isActivationPending('main_banner') && !mainBannerFull() && mainBannerSlotsLeft() !== null" class="status-chip chip-slots">
                       {{ 'PORTAL.PROMOTIONS.SLOTS_LEFT' | translate: { count: mainBannerSlotsLeft() } }}
                     </span>
                   </div>
@@ -1531,6 +1534,10 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     this.boostAvailability()?.whatsHot?.nextAvailableDate ?? null
   );
 
+  selectedEventHasFeaturedPackage = computed(() =>
+    !!this.selectedEvent()?.featured_package
+  );
+
   selectedEventHasMainBanner = computed(() =>
     !!this.selectedEvent()?.is_main_banner
   );
@@ -1540,6 +1547,7 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   );
 
   isMainBannerDisabled = computed(() =>
+    this.selectedEventHasFeaturedPackage() ||
     this.selectedEventHasMainBanner() ||
     this.mainBannerFull() ||
     this.hasNoAreaError() ||
@@ -1845,9 +1853,9 @@ export class PromotionsComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // Prune active placements already on event
+    // Prune active placements already on event (or covered by Featured Event Package)
     const next = new Set(this.selectedPlacements());
-    if (ev.is_main_banner) next.delete('main_banner');
+    if (ev.is_main_banner || ev.featured_package) next.delete('main_banner');
     if (ev.is_whats_hot) next.delete('whats_hot');
     this.selectedPlacements.set(next);
 

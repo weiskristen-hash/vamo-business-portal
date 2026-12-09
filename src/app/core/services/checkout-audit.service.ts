@@ -14,7 +14,14 @@ export type CheckoutAuditEventType =
   | 'subscription_status_verified'
   | 'checkout_failed'
   | 'payment_succeeded'
-  | 'payment_failed';
+  | 'payment_failed'
+  | 'featured_package_viewed'
+  | 'featured_package_duration_selected'
+  | 'featured_package_cta_clicked'
+  | 'featured_package_checkout_initiated'
+  | 'featured_package_payment_succeeded'
+  | 'featured_package_checkout_cancelled'
+  | 'featured_package_payment_failed';
 
 export interface CheckoutAuditEntry {
   event: CheckoutAuditEventType;
@@ -36,6 +43,10 @@ export interface CheckoutAuditEntry {
   discountAmount?: number | null;
   errorCode?: string | null;
   reason?: string | null;
+  eventId?: string | null;
+  packageId?: string | null;
+  weeks?: number | null;
+  source?: string | null;
 }
 
 const FORBIDDEN_KEYS = new Set([

@@ -28,6 +28,9 @@ export interface RuntimeConfig {
   stripeCreateAddonPaymentFlow: string;
   stripeApplyAddonFlow: string;
   getBoostAvailabilityFlow: string;
+  featuredPackageOfferFlow: string;
+  featuredPackageCreateFlow: string;
+  featuredPackageConfirmFlow: string;
   deleteAccountFlow: string;
 }
 
@@ -170,6 +173,12 @@ export function buildInitialConfig(overrides: Record<string, any> = {}): Runtime
     stripeApplyAddonFlow: overrides['stripeApplyAddonFlow'] || (environment as any).STRIPE_APPLY_ADDON_FLOW || '',
     getBoostAvailabilityFlow:
       overrides['getBoostAvailabilityFlow'] || (environment as any).GET_BOOST_AVAILABILITY_FLOW || '',
+    featuredPackageOfferFlow:
+      overrides['featuredPackageOfferFlow'] || (environment as any).FEATURED_PACKAGE_OFFER_FLOW || '',
+    featuredPackageCreateFlow:
+      overrides['featuredPackageCreateFlow'] || (environment as any).FEATURED_PACKAGE_CREATE_FLOW || '',
+    featuredPackageConfirmFlow:
+      overrides['featuredPackageConfirmFlow'] || (environment as any).FEATURED_PACKAGE_CONFIRM_FLOW || '',
     deleteAccountFlow: overrides['deleteAccountFlow'] || (environment as any).DELETE_ACCOUNT_FLOW || '',
   };
 }
@@ -315,6 +324,15 @@ export const runtimeConfig = {
   },
   get getBoostAvailabilityFlow(): string {
     return currentConfig.getBoostAvailabilityFlow;
+  },
+  get featuredPackageOfferFlow(): string {
+    return currentConfig.featuredPackageOfferFlow;
+  },
+  get featuredPackageCreateFlow(): string {
+    return currentConfig.featuredPackageCreateFlow;
+  },
+  get featuredPackageConfirmFlow(): string {
+    return currentConfig.featuredPackageConfirmFlow;
   },
   get deleteAccountFlow(): string {
     return currentConfig.deleteAccountFlow;
