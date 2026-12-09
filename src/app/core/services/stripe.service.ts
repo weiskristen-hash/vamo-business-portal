@@ -5,7 +5,7 @@ import { runtimeConfig } from '../config/runtime-config';
 import { AuthService } from './auth.service';
 import { I18nService } from '../i18n/i18n.service';
 import { CheckoutAuditService } from './checkout-audit.service';
-import { readItems, readSingleton } from '@directus/sdk';
+import { readItems } from '@directus/sdk';
 import { directusClient } from '../directus/directus-client';
 
 export type CouponVerificationState =
@@ -878,12 +878,17 @@ export class StripeService {
    */
   async getFeaturedPackageEnabled(): Promise<boolean> {
     try {
-      const settings: any = await directusClient.request(
-        (readSingleton as any)('settings', {
-          fields: ['featured_package_enabled'],
-        }),
+      const result: any = await this.authService.safeRequest(() =>
+        directusClient.request(
+          readItems('settings' as any, {
+            limit: 1,
+            fields: ['featured_package_enabled'],
+            sort: ['id'],
+          } as any),
+        ),
       );
-      return Boolean(settings?.featured_package_enabled);
+      const row: any = Array.isArray(result) ? result[0] : result;
+      return Boolean(row?.featured_package_enabled);
     } catch {
       return false;
     }

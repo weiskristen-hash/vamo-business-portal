@@ -262,3 +262,64 @@ describe('FeaturedPackageCheckoutComponent & Localization Parity', () => {
     i18n.setLang('en');
   });
 });
+
+describe('StripeService Featured Event Package Test-Mode Payment Lifecycle', () => {
+  it('excludes metadata.vamo_package prices from getAddonPrices() and deduplicates concurrent createFeaturedPackagePayment calls', async () => {
+    const authMock = {
+      safeRequest: vi.fn((fn: any) => fn()),
+      getAccessToken: vi.fn().mockResolvedValue('test_token'),
+    };
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      providers: [
+        StripeService,
+        { provide: (await import('../../../core/services/auth.service')).AuthService, useValue: authMock },
+        CheckoutAuditService,
+        I18nService,
+      ],
+    }).compileComponents();
+
+    const service = TestBed.inject(StripeService);
+    const flowPostSpy = vi.spyOn(service as any, 'flowPost');
+
+    // 1. getAddonPrices filters out Featured Event Package one-time prices
+    flowPostSpy.mockResolvedValueOnce({
+      data: [
+        { id: 'price_whats_hot', active: true, unit_amount: 1500, currency: 'usd', recurring: null, product: { name: "What's Hot" }, metadata: {} },
+        { id: 'price_fp_4w', active: true, unit_amount: 9900, currency: 'usd', recurring: null, product: { name: 'Featured Event Package' }, metadata: { vamo_package: 'featured_event', weeks: '4' } },
+      ],
+    });
+    const addons = await service.getAddonPrices();
+    expect(addons.map((a) => a.id)).toEqual(['price_whats_hot']);
+
+    // 2. Concurrent createFeaturedPackagePayment for the same tuple deduplicates to 1 backend call
+    let resolveFlow!: (val: any) => void;
+    flowPostSpy.mockImplementationOnce(() => new Promise((r) => { resolveFlow = r; }));
+    const p1 = service.createFeaturedPackagePayment('ev_1', 'price_fp_4w', '2026-12-15');
+    const p2 = service.createFeaturedPackagePayment('ev_1', 'price_fp_4w', '2026-12-15');
+    resolveFlow({
+      packageId: 'pkg_test_1',
+      clientSecret: 'pi_test_secret_1',
+      paymentIntentId: 'pi_test_1',
+      bannerStart: '2026-12-15',
+      bannerEnd: '2027-01-12',
+      amount: 9900,
+      currency: 'usd',
+    });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.packageId).toBe('pkg_test_1');
+    expect(r2.packageId).toBe('pkg_test_1');
+    expect(flowPostSpy).toHaveBeenCalledTimes(2); // 1 for getAddonPrices + 1 deduplicated create
+
+    // 3. SLOT_TAKEN throws FeaturedPackageSlotTakenError
+    flowPostSpy.mockResolvedValueOnce({ code: 'SLOT_TAKEN', message: 'Taken' });
+    await expect(service.createFeaturedPackagePayment('ev_1', 'price_fp_4w', '2026-12-15')).rejects.toBeInstanceOf(
+      FeaturedPackageSlotTakenError,
+    );
+
+    // 4. confirmFeaturedPackage returns active/paid/pending
+    flowPostSpy.mockResolvedValueOnce({ status: 'paid', bannerStart: '2026-12-15', bannerEnd: '2027-01-12' });
+    const conf = await service.confirmFeaturedPackage('pkg_test_1');
+    expect(conf.status).toBe('paid');
+  });
+});
