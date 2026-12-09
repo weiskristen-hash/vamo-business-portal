@@ -12,7 +12,7 @@ import { I18nService, BUSINESS_TYPES } from '../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { VamoUser } from '../../core/models/user.model';
 import { Provider } from '../../core/models/provider.model';
-import { VamoEvent, ProviderEventStats } from '../../core/models/event.model';
+import { VamoEvent, ProviderEventStats, FeaturedPackageRecord } from '../../core/models/event.model';
 import {
   getEventCoverImageUrl,
   isEventPast,
@@ -220,6 +220,38 @@ import {
                 <span class="action-desc">{{ 'PORTAL.OVERVIEW.ACTION_INSIGHTS_DESC' | translate }}</span>
               </div>
             </a>
+          </div>
+        </section>
+
+        <!-- Active / Scheduled Featured Event Packages (one-time, non-recurring) -->
+        <section
+          *ngIf="activeFeaturedPackages.length > 0"
+          class="featured-packages-overview-section"
+          data-testid="overview-featured-packages"
+          [attr.aria-label]="'PORTAL.FEATURED_PACKAGE.MY_PACKAGES_TITLE' | translate"
+        >
+          <div class="section-heading-row">
+            <div>
+              <h2 class="section-title">{{ 'PORTAL.FEATURED_PACKAGE.MY_PACKAGES_TITLE' | translate }}</h2>
+              <span class="section-subtitle">{{ 'PORTAL.FEATURED_PACKAGE.MY_PACKAGES_SUBTITLE' | translate }}</span>
+            </div>
+            <a routerLink="/app/billing" [queryParams]="{ package: 'featured' }" class="btn btn-ghost btn-sm">
+              {{ 'PORTAL.FEATURED_PACKAGE.TITLE' | translate }}
+            </a>
+          </div>
+          <div class="fp-overview-list">
+            <div *ngFor="let pkg of activeFeaturedPackages" class="fp-overview-card card">
+              <div class="fp-overview-main">
+                <strong>{{ getFeaturedPackageEventTitle(pkg) }}</strong>
+                <span class="fp-overview-dates">
+                  {{ 'PORTAL.FEATURED_PACKAGE.BANNER_RANGE' | translate : { start: formatFeaturedYmd(pkg.banner_start), end: formatFeaturedYmd(pkg.banner_end) } }}
+                  · {{ 'PORTAL.FEATURED_PACKAGE.BADGE_NO_RENEWAL' | translate }}
+                </span>
+              </div>
+              <span class="fp-overview-pill" [class.fp-overview-pill--active]="pkg.status === 'active'">
+                {{ (pkg.status === 'active' ? 'PORTAL.FEATURED_PACKAGE.STATUS_ACTIVE' : 'PORTAL.FEATURED_PACKAGE.STATUS_SCHEDULED') | translate }}
+              </span>
+            </div>
           </div>
         </section>
 
@@ -592,6 +624,48 @@ import {
     }
 
     /* Dashboard To-Do Section */
+    .fp-overview-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+
+    .fp-overview-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.85rem 1rem;
+      flex-wrap: wrap;
+    }
+
+    .fp-overview-main {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .fp-overview-dates {
+      font-size: 0.82rem;
+      color: var(--vamo-text-muted, #64748b);
+    }
+
+    .fp-overview-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: #ede9fe;
+      color: #5b21b6;
+    }
+
+    .fp-overview-pill--active {
+      background: #dcfce7;
+      color: #166534;
+    }
+
     .todo-section {
       display: flex;
       flex-direction: column;
@@ -997,6 +1071,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
   };
 
   recentEvents: VamoEvent[] = [];
+  activeFeaturedPackages: FeaturedPackageRecord[] = [];
 
   get greetingKey(): string {
     const hour = new Date().getHours();
@@ -1089,11 +1164,39 @@ export class OverviewComponent implements OnInit, OnDestroy {
       const events = await this.businessService.getEventsForProvider(providerId);
       this.stats = this.businessService.calculateStats(events);
       this.recentEvents = this.businessService.getRecentEvents(events, 5);
+      if (typeof this.businessService.getFeaturedPackagesForProvider === 'function') {
+        const pkgs = await this.businessService.getFeaturedPackagesForProvider(providerId).catch(() => []);
+        this.activeFeaturedPackages = pkgs.filter((p) => p.status === 'active' || p.status === 'paid');
+      }
     } catch (err: any) {
       this.error = this.customerErrorService.toCustomerMessage(err, 'load');
     } finally {
       this.loading = false;
       this.cdr.markForCheck();
+    }
+  }
+
+  getFeaturedPackageEventTitle(pkg: FeaturedPackageRecord): string {
+    if (pkg.event && typeof pkg.event === 'object' && pkg.event.name) {
+      return pkg.event.name;
+    }
+    return this.i18n.t('PORTAL.FEATURED_PACKAGE.TITLE');
+  }
+
+  formatFeaturedYmd(ymd: string): string {
+    if (!ymd) return '';
+    const p = ymd.split('-').map(Number);
+    if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) return ymd;
+    const dt = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+    try {
+      return new Intl.DateTimeFormat(this.i18n.dateLocale(), {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(dt);
+    } catch {
+      return ymd;
     }
   }
 

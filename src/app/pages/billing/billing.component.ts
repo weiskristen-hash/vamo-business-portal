@@ -1,7 +1,12 @@
 import { Component, OnInit, OnDestroy, inject, signal, computed, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { VamoEvent, FeaturedPackageRecord } from '../../core/models/event.model';
+import {
+  FeaturedPackageCheckoutComponent,
+  FeaturedPackagePurchaseEvent,
+} from '../../shared/components/featured-package-checkout/featured-package-checkout.component';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessService } from '../../core/services/business.service';
 import { CustomerErrorService } from '../../core/services/customer-error.service';
@@ -35,7 +40,7 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
 @Component({
   selector: 'app-billing',
   standalone: true,
-  imports: [CommonModule, FormsModule, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, FeaturedPackageCheckoutComponent],
   template: `
 <div class="billing-page">
   <!-- Header -->
@@ -1281,6 +1286,119 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
             >
               {{ 'PORTAL.COMMON.CANCEL' | translate }}
             </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── ONE-TIME FEATURED EVENT PACKAGE SECTION ───────────────────── -->
+    <section
+      *ngIf="featuredPackageEnabled() || featuredPackages().length > 0"
+      id="featured-event-package-section"
+      class="featured-package-section card"
+      data-testid="featured-package-section"
+      aria-labelledby="featured-package-heading"
+    >
+      <div class="card-header fp-section-header">
+        <div>
+          <span class="card-eyebrow">{{ 'PORTAL.FEATURED_PACKAGE.SECTION_EYEBROW' | translate }}</span>
+          <h3 id="featured-package-heading" class="card-title">{{ 'PORTAL.FEATURED_PACKAGE.TITLE' | translate }}</h3>
+          <p class="fp-section-subtitle">{{ 'PORTAL.FEATURED_PACKAGE.SECTION_DESC' | translate }}</p>
+        </div>
+        <span class="fp-one-time-pill" data-testid="featured-package-one-time-badge">
+          {{ 'PORTAL.FEATURED_PACKAGE.BADGE_ONE_TIME' | translate }}
+        </span>
+      </div>
+
+      <div class="card-body fp-section-body">
+        <!-- Purchase / Event Selector (only when rollout toggle is enabled) -->
+        <div *ngIf="featuredPackageEnabled()" class="fp-purchase-area">
+          <div *ngIf="eligibleFeaturedEvents().length === 0" class="fp-empty-events" data-testid="featured-package-no-events">
+            <p>{{ 'PORTAL.FEATURED_PACKAGE.NO_ELIGIBLE_EVENTS' | translate }}</p>
+            <a routerLink="/app/listings/create" class="btn btn-primary btn-sm">
+              {{ 'PORTAL.FEATURED_PACKAGE.CREATE_POST_BTN' | translate }}
+            </a>
+          </div>
+
+          <div *ngIf="eligibleFeaturedEvents().length > 0" class="fp-selector-wrap">
+            <label class="fp-select-label" for="featured-event-select">
+              {{ 'PORTAL.FEATURED_PACKAGE.SELECT_EVENT_LABEL' | translate }}
+            </label>
+            <select
+              id="featured-event-select"
+              class="form-control fp-event-select"
+              data-testid="featured-event-select"
+              [ngModel]="selectedFeaturedEventId()"
+              (ngModelChange)="selectedFeaturedEventId.set($event)"
+            >
+              <option [ngValue]="null" disabled>{{ 'PORTAL.FEATURED_PACKAGE.SELECT_EVENT_PLACEHOLDER' | translate }}</option>
+              <option *ngFor="let ev of eligibleFeaturedEvents()" [value]="ev.id">
+                {{ ev.name }}
+              </option>
+            </select>
+
+            <app-featured-package-checkout
+              *ngIf="selectedFeaturedEventId() as fpEventId"
+              [eventId]="fpEventId"
+              [acquisitionSource]="featuredAcquisitionSource()"
+              (purchased)="onFeaturedPackagePurchased($event)"
+            ></app-featured-package-checkout>
+          </div>
+        </div>
+
+        <!-- Existing Featured Event Packages (Active / Scheduled / Expired) -->
+        <div *ngIf="featuredPackages().length > 0" class="fp-my-packages" data-testid="featured-packages-list">
+          <div class="fp-my-packages-header">
+            <h4>{{ 'PORTAL.FEATURED_PACKAGE.MY_PACKAGES_TITLE' | translate }}</h4>
+            <p>{{ 'PORTAL.FEATURED_PACKAGE.MY_PACKAGES_SUBTITLE' | translate }}</p>
+          </div>
+
+          <div class="fp-package-cards">
+            <article
+              *ngFor="let pkg of featuredPackages()"
+              class="fp-package-item"
+              [class.fp-package-item--ended]="pkg.status === 'ended'"
+              [attr.data-testid]="'featured-package-item-' + pkg.id"
+            >
+              <div class="fp-package-top">
+                <div class="fp-package-title-wrap">
+                  <strong class="fp-package-event-name">{{ getFeaturedPackageEventName(pkg) }}</strong>
+                  <span class="fp-package-type-tag">{{ 'PORTAL.FEATURED_PACKAGE.BADGE_NO_RENEWAL' | translate }}</span>
+                </div>
+                <span
+                  class="fp-status-pill"
+                  [class.fp-status-pill--active]="pkg.status === 'active'"
+                  [class.fp-status-pill--scheduled]="pkg.status === 'paid'"
+                  [class.fp-status-pill--ended]="pkg.status === 'ended'"
+                >
+                  {{ getFeaturedPackageStatusKey(pkg.status) | translate }}
+                </span>
+              </div>
+
+              <div class="fp-package-meta">
+                <span>
+                  {{ 'PORTAL.FEATURED_PACKAGE.DURATION_WEEKS' | translate : { weeks: pkg.weeks, months: Math.max(1, Math.round(pkg.weeks / 4)) } }}
+                </span>
+                <span>•</span>
+                <span>{{ 'PORTAL.FEATURED_PACKAGE.ACTIVATES_ON' | translate : { date: formatYmdDate(pkg.banner_start) } }}</span>
+                <span>•</span>
+                <span>{{ 'PORTAL.FEATURED_PACKAGE.EXPIRES_ON' | translate : { date: formatYmdDate(pkg.banner_end) } }}</span>
+                <ng-container *ngIf="getFeaturedPackageRemainingLabel(pkg) as rem">
+                  <span>•</span>
+                  <strong class="fp-remaining-text">{{ rem }}</strong>
+                </ng-container>
+              </div>
+
+              <div class="fp-package-badges">
+                <span class="fp-meta-badge">
+                  {{ getFeaturedBannerEntitlementKey(pkg.status) | translate }}
+                </span>
+                <span class="fp-meta-badge fp-meta-badge--payment">
+                  {{ (pkg.status === 'pending' ? 'PORTAL.FEATURED_PACKAGE.PAYMENT_PENDING' : 'PORTAL.FEATURED_PACKAGE.PAYMENT_PAID') | translate }}
+                  <ng-container *ngIf="pkg.amount"> · {{ formatPrice(pkg.amount, pkg.currency || 'usd') }}</ng-container>
+                </span>
+              </div>
+            </article>
           </div>
         </div>
       </div>
@@ -3206,9 +3324,19 @@ export class BillingComponent implements OnInit, OnDestroy {
   }
 
   // Core State Signals
+  readonly Math = Math;
   subscription = signal<StripeSubscription | null | undefined>(undefined);
   subscriptionLoadError = signal(false);
   plans = signal<StripePlan[]>([]);
+  featuredPackageEnabled = signal(false);
+  featuredPackages = signal<FeaturedPackageRecord[]>([]);
+  providerEvents = signal<VamoEvent[]>([]);
+  selectedFeaturedEventId = signal<string | null>(null);
+  featuredAcquisitionSource = signal<string>('billing');
+
+  eligibleFeaturedEvents = computed(() =>
+    this.providerEvents().filter((ev) => ev.status !== 'archived' && !ev.featured_package),
+  );
   selectedPlan = signal<StripePlan | null>(null);
   planChangeUnverified = signal(false);
   pendingPlanChangeTarget = signal<{
@@ -3506,9 +3634,28 @@ export class BillingComponent implements OnInit, OnDestroy {
       this.route.snapshot?.queryParamMap?.get('promo') ??
       (this.route.snapshot as any)?.queryParams?.['promo'];
     capturePromoCode(promoParam);
+    const utmSource =
+      this.route.snapshot?.queryParamMap?.get('utm_source') ??
+      this.route.snapshot?.queryParamMap?.get('source') ??
+      'billing';
+    this.featuredAcquisitionSource.set(utmSource || 'billing');
+
+    const requestedEventId =
+      this.route.snapshot?.queryParamMap?.get('eventId') ??
+      this.returnEventId;
+    if (requestedEventId) {
+      this.selectedFeaturedEventId.set(requestedEventId);
+    }
+
     await this.loadInitialData();
     await this.handleCardSetupRedirectIfPresent();
     await this.handleCheckoutRedirectIfPresent();
+
+    if (this.route.snapshot?.queryParamMap?.get('package') === 'featured' && typeof document !== 'undefined') {
+      setTimeout(() => {
+        document.getElementById('featured-event-package-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 150);
+    }
   }
 
   ngOnDestroy(): void {
@@ -3547,6 +3694,7 @@ export class BillingComponent implements OnInit, OnDestroy {
         this.loadSavedMethods(),
         this.loadBillingHistory(),
         this.loadCheckoutPromo(),
+        this.loadFeaturedPackageData(),
       ]);
     } catch (err) {
       this.activeErrorPayload.set(null);
@@ -3577,6 +3725,114 @@ export class BillingComponent implements OnInit, OnDestroy {
       if (this.subscription() === undefined) {
         this.subscription.set(null);
       }
+    }
+  }
+
+  async loadFeaturedPackageData(): Promise<void> {
+    try {
+      const enabled =
+        typeof this.stripeService.getFeaturedPackageEnabled === 'function'
+          ? await this.stripeService.getFeaturedPackageEnabled()
+          : false;
+      this.featuredPackageEnabled.set(enabled);
+
+      const providerId = this.authService.currentUser?.provider_link?.id ?? null;
+      if (!providerId) return;
+
+      const [events, packages] = await Promise.all([
+        typeof this.businessService.getEventsForProvider === 'function'
+          ? this.businessService.getEventsForProvider(providerId).catch(() => [])
+          : Promise.resolve([]),
+        typeof this.businessService.getFeaturedPackagesForProvider === 'function'
+          ? this.businessService.getFeaturedPackagesForProvider(providerId).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      this.providerEvents.set(events);
+      this.featuredPackages.set(packages);
+
+      const eligible = events.filter((ev) => ev.status !== 'archived' && !ev.featured_package);
+      const currentSelected = this.selectedFeaturedEventId();
+      if (!currentSelected || !eligible.some((ev) => ev.id === currentSelected)) {
+        this.selectedFeaturedEventId.set(eligible[0]?.id ?? null);
+      }
+    } catch {
+      this.featuredPackageEnabled.set(false);
+    }
+  }
+
+  async onFeaturedPackagePurchased(_ev: FeaturedPackagePurchaseEvent): Promise<void> {
+    await this.loadFeaturedPackageData();
+    await this.loadBillingHistory();
+  }
+
+  getFeaturedPackageEventName(pkg: FeaturedPackageRecord): string {
+    if (pkg.event && typeof pkg.event === 'object' && pkg.event.name) {
+      return pkg.event.name;
+    }
+    const eventId = typeof pkg.event === 'string' ? pkg.event : pkg.event?.id;
+    const match = eventId ? this.providerEvents().find((e) => e.id === eventId) : null;
+    return match?.name || this.i18n.t('PORTAL.FEATURED_PACKAGE.TITLE');
+  }
+
+  getFeaturedPackageStatusKey(status: string): string {
+    switch (status) {
+      case 'active':
+        return 'PORTAL.FEATURED_PACKAGE.STATUS_ACTIVE';
+      case 'paid':
+        return 'PORTAL.FEATURED_PACKAGE.STATUS_SCHEDULED';
+      case 'ended':
+        return 'PORTAL.FEATURED_PACKAGE.STATUS_ENDED';
+      default:
+        return 'PORTAL.FEATURED_PACKAGE.STATUS_PENDING';
+    }
+  }
+
+  getFeaturedBannerEntitlementKey(status: string): string {
+    switch (status) {
+      case 'active':
+        return 'PORTAL.FEATURED_PACKAGE.BANNER_ENTITLEMENT_ACTIVE';
+      case 'paid':
+        return 'PORTAL.FEATURED_PACKAGE.BANNER_ENTITLEMENT_SCHEDULED';
+      default:
+        return 'PORTAL.FEATURED_PACKAGE.BANNER_ENTITLEMENT_ENDED';
+    }
+  }
+
+  getFeaturedPackageRemainingLabel(pkg: FeaturedPackageRecord): string | null {
+    if (pkg.status === 'ended' || pkg.status === 'expired') return null;
+    const todayUtc = new Date();
+    const todayMs = Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), todayUtc.getUTCDate());
+    const parseYmd = (ymd: string) => {
+      const p = (ymd || '').split('-').map(Number);
+      if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) return NaN;
+      return Date.UTC(p[0], p[1] - 1, p[2]);
+    };
+    const startMs = parseYmd(pkg.banner_start);
+    const endMs = parseYmd(pkg.banner_end);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+    if (todayMs < startMs) {
+      const days = Math.max(1, Math.ceil((startMs - todayMs) / 86_400_000));
+      return this.i18n.t('PORTAL.FEATURED_PACKAGE.STARTS_IN_DAYS', { days });
+    }
+    const remaining = Math.max(0, Math.ceil((endMs - todayMs) / 86_400_000));
+    return this.i18n.t('PORTAL.FEATURED_PACKAGE.DAYS_REMAINING', { days: remaining });
+  }
+
+  formatYmdDate(ymd: string): string {
+    if (!ymd) return '';
+    const p = ymd.split('-').map(Number);
+    if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) return ymd;
+    const dt = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+    try {
+      return new Intl.DateTimeFormat(this.i18n.dateLocale(), {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(dt);
+    } catch {
+      return ymd;
     }
   }
 

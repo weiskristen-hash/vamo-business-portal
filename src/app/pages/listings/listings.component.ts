@@ -6,6 +6,7 @@ import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/services/auth.service';
 import { PublishingAccessService } from '../../core/services/publishing-access.service';
 import { BusinessService } from '../../core/services/business.service';
+import { StripeService } from '../../core/services/stripe.service';
 import { CustomerErrorService } from '../../core/services/customer-error.service';
 import { VamoEvent, EVENT_CATEGORIES, EventCategory } from '../../core/models/event.model';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -250,8 +251,11 @@ import { FitImageComponent } from '../../shared/components/fit-image/fit-image.c
             </div>
 
             <!-- Boost indicators if active -->
-            <div class="boost-tags" *ngIf="event.is_main_banner || event.is_whats_hot">
-              <span *ngIf="event.is_main_banner" class="boost-pill pill-banner" [title]="'PORTAL.LISTINGS.BOOST_BANNER_TITLE' | translate">
+            <div class="boost-tags" *ngIf="event.is_main_banner || event.is_whats_hot || event.featured_package">
+              <span *ngIf="event.featured_package" class="boost-pill pill-banner" data-testid="listing-featured-package-badge" [title]="'PORTAL.FEATURED_PACKAGE.TITLE' | translate">
+                ★ {{ 'PORTAL.FEATURED_PACKAGE.FEATURED_BADGE' | translate }}
+              </span>
+              <span *ngIf="event.is_main_banner && !event.featured_package" class="boost-pill pill-banner" [title]="'PORTAL.LISTINGS.BOOST_BANNER_TITLE' | translate">
                 {{ 'PORTAL.LISTINGS.BOOST_BANNER' | translate }}
               </span>
               <span *ngIf="event.is_whats_hot" class="boost-pill pill-hot" [title]="'PORTAL.LISTINGS.BOOST_HOT_TITLE' | translate">
@@ -355,6 +359,19 @@ import { FitImageComponent } from '../../shared/components/fit-image/fit-image.c
                   <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
                 </svg>
                 <span>{{ (isEventBoosted(event) ? 'PORTAL.LISTINGS.MANAGE_BOOST_BTN' : 'PORTAL.LISTINGS.BOOST_BTN') | translate }}</span>
+              </button>
+
+              <!-- Featured Event Package Action -->
+              <button
+                *ngIf="featuredPackageEnabled && event.status !== 'archived' && !event.featured_package"
+                type="button"
+                class="btn btn-secondary btn-sm action-btn feature-package-btn"
+                data-testid="listing-feature-package-btn"
+                (click)="onFeaturePost(event)"
+                [disabled]="actionInProgressId === event.id"
+                [title]="'PORTAL.FEATURED_PACKAGE.TITLE' | translate"
+              >
+                <span>★ {{ 'PORTAL.FEATURED_PACKAGE.FEATURE_POST' | translate }}</span>
               </button>
 
               <!-- Duplicate Action -->
@@ -1154,6 +1171,8 @@ export class ListingsComponent implements OnInit {
 
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly stripeService = inject(StripeService);
+  featuredPackageEnabled = false;
 
   ngOnInit(): void {
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
@@ -1162,6 +1181,19 @@ export class ListingsComponent implements OnInit {
       this.applyFilters();
     });
     this.loadEvents();
+    if (typeof this.stripeService?.getFeaturedPackageEnabled === 'function') {
+      void this.stripeService.getFeaturedPackageEnabled().then((enabled) => {
+        this.featuredPackageEnabled = enabled;
+        this.cdr.markForCheck();
+      });
+    }
+  }
+
+  onFeaturePost(event: VamoEvent): void {
+    if (!event?.id) return;
+    void this.router.navigate(['/app/billing'], {
+      queryParams: { package: 'featured', eventId: event.id, source: 'listings' },
+    });
   }
 
   async loadEvents(): Promise<void> {

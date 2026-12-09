@@ -3,7 +3,7 @@ import { createItem, deleteItem, readItem, readItems, updateItem, uploadFiles } 
 import { directusClient } from '../directus/directus-client';
 import { runtimeConfig } from '../config/runtime-config';
 import { Provider } from '../models/provider.model';
-import { VamoEvent, ProviderEventStats, Area, OrderedEventImage } from '../models/event.model';
+import { VamoEvent, ProviderEventStats, Area, OrderedEventImage, FeaturedPackageRecord } from '../models/event.model';
 import { AuthService } from './auth.service';
 import {
   calculateSharedEventStats,
@@ -471,6 +471,7 @@ export class BusinessService {
     'address',
     'is_main_banner',
     'is_whats_hot',
+    'featured_package',
     'date_created',
     'date_updated',
     'images.id',
@@ -544,6 +545,54 @@ export class BusinessService {
       );
       return (items || []).map((ev) => this.normalizeEvent(ev));
     });
+  }
+
+  /**
+   * Loads Featured Event Packages scoped to the specified provider ID.
+   * Directus Customer role has read-only permission filtered to provider = $CURRENT_USER.provider_link.id.
+   * Returns an empty list gracefully if the collection is unavailable in older environments.
+   */
+  async getFeaturedPackagesForProvider(providerId: string): Promise<FeaturedPackageRecord[]> {
+    if (!providerId) {
+      return [];
+    }
+
+    try {
+      return await this.authService.safeRequest(async () => {
+        const items = await directusClient.request<FeaturedPackageRecord[]>(
+          readItems('featured_packages' as any, {
+            fields: [
+              'id',
+              'status',
+              'provider',
+              'event.id',
+              'event.name',
+              'event.startDate',
+              'event.endDate',
+              'weeks',
+              'banner_start',
+              'banner_end',
+              'ends_with_banner',
+              'price_id',
+              'amount',
+              'currency',
+              'payment_intent',
+              'hold_expires_at',
+              'date_created',
+            ] as any,
+            filter: {
+              provider: { _eq: providerId },
+              status: { _in: ['paid', 'active', 'ended'] },
+            } as any,
+            sort: ['-date_created'] as any,
+            limit: 50,
+          })
+        );
+        return Array.isArray(items) ? items : [];
+      });
+    } catch {
+      return [];
+    }
   }
 
   /**
