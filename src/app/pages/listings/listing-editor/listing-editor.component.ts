@@ -861,8 +861,8 @@ export interface EditorGalleryItem {
                 </div>
               </div>
 
-              <!-- Special Promotion Toggle & Text -->
-              <div class="promotion-box mt-4">
+              <!-- VAMO Secret Toggle & Text (matches mobile app VamoSecretFieldComponent) -->
+              <div class="promotion-box vamo-secret-box mt-4">
                 <div class="toggle-row mb-2">
                   <label class="toggle-control">
                     <input
@@ -871,23 +871,35 @@ export interface EditorGalleryItem {
                       (change)="togglePromotion()"
                     />
                     <span class="toggle-switch"></span>
+                    <svg class="secret-key-icon" width="18" height="18" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M230 282A118 118 0 1 1 278 216L456 372Q468 383 458 395L416 440Q407 448 398 440L362 400L336 424Q327 432 318 424L289 398Q278 387 288 376L312 349Z" stroke-width="34"></path>
+                      <circle cx="152" cy="171" r="35" stroke-width="26"></circle>
+                    </svg>
                     <span class="toggle-text"><strong>{{ 'PORTAL.EVENT_EDITOR.PROMOTION_TOGGLE' | translate }}</strong></span>
                   </label>
                 </div>
+                <p class="secret-description">{{ 'PORTAL.EVENT_EDITOR.PROMO_DESCRIPTION' | translate }}</p>
 
                 <div *ngIf="draft.hasPromotion" class="form-group mt-3">
                   <label for="promo-text" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.PROMO_TEXT_LABEL' | translate }}</label>
-                  <input
+                  <textarea
                     id="promo-text"
-                    type="text"
+                    rows="2"
                     class="form-control"
                     [placeholder]="'PORTAL.EVENT_EDITOR.PROMO_TEXT_PLACEHOLDER' | translate"
                     [(ngModel)]="draft.promoText"
                     (ngModelChange)="markDirty()"
                     maxlength="80"
                     required
-                  />
-                  <span class="form-hint">{{ 'PORTAL.EVENT_EDITOR.PROMO_TEXT_HINT' | translate }}</span>
+                  ></textarea>
+                  <span class="form-hint secret-tip-hint">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M9 18h6"></path>
+                      <path d="M10 22h4"></path>
+                      <path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"></path>
+                    </svg>
+                    <span>{{ 'PORTAL.EVENT_EDITOR.PROMO_TEXT_HINT' | translate }}</span>
+                  </span>
                 </div>
               </div>
             </div>
@@ -1175,17 +1187,14 @@ export interface EditorGalleryItem {
                           <p class="phone-desc">{{ draft.description }}</p>
                         </div>
 
-                        <!-- Promotion Glass Card -->
-                        <div *ngIf="draft.hasPromotion && draft.promoText" class="phone-glass-card phone-promo-glass-card">
-                          <div class="phone-promo-header">
-                            <svg width="14" height="14" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                              <path d="M256 104v56h56a56 56 0 10-56-56zM256 104v56h-56a56 56 0 1156-56z"></path>
-                              <rect x="64" y="160" width="384" height="80" rx="32"></rect>
-                              <path d="M416 240v176a48 48 0 01-48 48H144a48 48 0 01-48-48V240M256 160v304"></path>
-                            </svg>
-                            <span>{{ 'EVENTS.PROMOTION.LABEL' | translate }}</span>
+                        <!-- VAMO Secret Card (matches mobile app event-info .secret-card) -->
+                        <div *ngIf="draft.hasPromotion && draft.promoText" class="phone-glass-card phone-promo-glass-card phone-secret-card">
+                          <img class="phone-secret-chest" src="assets/vamo-secret-chest.webp" alt="" aria-hidden="true" />
+                          <div class="phone-secret-body">
+                            <h4 class="phone-secret-title">VAMO <span>SECRET</span></h4>
+                            <p class="phone-promo-body">{{ draft.promoText }}</p>
+                            <p class="phone-secret-mention">{{ 'EVENTS.PROMOTION.MENTION' | translate }}</p>
                           </div>
-                          <p class="phone-promo-body">{{ draft.promoText }}</p>
                         </div>
                       </div>
                     </div>
@@ -1233,11 +1242,11 @@ export interface EditorGalleryItem {
                                 <span class="empty-state-hint">{{ 'PORTAL.EVENT_EDITOR.PREVIEW.NO_IMAGE_HINT' | translate }}</span>
                               </div>
 
-                              <!-- Yellow Circular Promotion Pricetag Badge (bottom-left) -->
-                              <div *ngIf="draft.hasPromotion" class="whats-hot-promo-badge">
-                                <svg width="16" height="16" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="36" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M435.25 48h-122.9a14.46 14.46 0 00-10.2 4.2L56.45 297.9a28.85 28.85 0 000 40.7l117 117a28.85 28.85 0 0040.7 0L459.75 210a14.46 14.46 0 004.2-10.2v-123a28.66 28.66 0 00-28.7-28.8z"></path>
-                                  <circle cx="384" cy="128" r="24" fill="currentColor" stroke="none"></circle>
+                              <!-- Pink Circular VAMO Secret Key Badge (bottom-left, matching mobile app) -->
+                              <div *ngIf="draft.hasPromotion" class="whats-hot-promo-badge" role="img" aria-label="VAMO Secret" title="VAMO Secret">
+                                <svg width="20" height="20" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M230 282A118 118 0 1 1 278 216L456 372Q468 383 458 395L416 440Q407 448 398 440L362 400L336 424Q327 432 318 424L289 398Q278 387 288 376L312 349Z" stroke-width="34"></path>
+                                  <circle cx="152" cy="171" r="35" stroke-width="26"></circle>
                                 </svg>
                               </div>
                             </div>
@@ -1314,10 +1323,12 @@ export interface EditorGalleryItem {
                               <path d="M352 168H144a80.24 80.24 0 00-80 80v16M192 392l-48-48 48-48"></path>
                               <path d="M160 344h208a80.24 80.24 0 0080-80v-16"></path>
                             </svg>
-                            <svg *ngIf="draft.hasPromotion" class="phone-banner-inline-icon phone-banner-promo-icon" width="15" height="15" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="36" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                              <path d="M435.25 48h-122.9a14.46 14.46 0 00-10.2 4.2L56.45 297.9a28.85 28.85 0 000 40.7l117 117a28.85 28.85 0 0040.7 0L459.75 210a14.46 14.46 0 004.2-10.2v-123a28.66 28.66 0 00-28.7-28.8z"></path>
-                              <circle cx="384" cy="128" r="24" fill="currentColor" stroke="none"></circle>
-                            </svg>
+                            <span *ngIf="draft.hasPromotion" class="phone-banner-inline-icon phone-banner-promo-icon" role="img" aria-label="VAMO Secret" title="VAMO Secret">
+                              <svg width="13" height="13" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M230 282A118 118 0 1 1 278 216L456 372Q468 383 458 395L416 440Q407 448 398 440L362 400L336 424Q327 432 318 424L289 398Q278 387 288 376L312 349Z" stroke-width="34"></path>
+                                <circle cx="152" cy="171" r="35" stroke-width="26"></circle>
+                              </svg>
+                            </span>
                           </div>
                           <p class="phone-banner-meta">{{ formatHomeCardMeta() }}</p>
                           <p *ngIf="providerName" class="phone-banner-provider">{{ providerName }}</p>
@@ -2357,9 +2368,34 @@ export interface EditorGalleryItem {
 
     .promotion-box {
       background: #fdf2f8;
-      border: 1px dashed var(--vamo-secondary);
+      border: 1px solid rgba(254, 57, 127, 0.35);
       border-radius: var(--vamo-radius-md);
       padding: 16px;
+    }
+
+    .secret-key-icon {
+      color: #fe397f;
+      flex-shrink: 0;
+    }
+
+    .secret-description {
+      margin: 6px 0 0;
+      font-size: 0.84rem;
+      line-height: 1.45;
+      color: var(--vamo-text-muted);
+    }
+
+    .secret-tip-hint {
+      display: inline-flex;
+      align-items: flex-start;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .secret-tip-hint svg {
+      color: #fe397f;
+      flex-shrink: 0;
+      margin-top: 2px;
     }
 
     /* Synchronized Bottom Actions (Always visible at end of form) */
@@ -2564,9 +2600,13 @@ export interface EditorGalleryItem {
     .phone-glass-card { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; padding: 16px; box-sizing: border-box; }
     .phone-glass-heading { font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.4); text-transform: uppercase; letter-spacing: 0.1em; margin: 0 0 8px; }
     .phone-desc { font-size: 14px; color: rgba(255, 255, 255, 0.85); margin: 0; line-height: 1.625; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
-    .phone-promo-glass-card { border-color: rgba(254, 57, 127, 0.2); }
-    .phone-promo-header { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: rgba(254, 57, 127, 0.7); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 6px; }
-    .phone-promo-body { font-size: 15px; font-weight: 700; color: #fff; margin: 0; line-height: 1.35; overflow-wrap: anywhere; }
+    .phone-promo-glass-card { display: flex; align-items: center; gap: 12px; padding: 14px 12px; border-color: rgba(254, 57, 127, 0.6); }
+    .phone-secret-chest { width: 64px; height: 64px; border-radius: 16px; flex-shrink: 0; object-fit: cover; }
+    .phone-secret-body { flex: 1; min-width: 0; padding-left: 12px; border-left: 1px solid rgba(254, 57, 127, 0.6); }
+    .phone-secret-title { margin: 0 0 2px; font-size: 18px; font-weight: 800; line-height: 1.15; color: #fff; }
+    .phone-secret-title span { color: #fe397f; }
+    .phone-promo-body { font-size: 13px; font-weight: 500; color: rgba(255, 255, 255, 0.9); margin: 0 0 8px; line-height: 1.35; overflow-wrap: anywhere; }
+    .phone-secret-mention { display: inline-block; margin: 0; padding: 4px 10px; border-radius: 14px; font-size: 11px; font-style: italic; color: #fff; background: rgba(254, 57, 127, 0.4); }
     .phone-home-filter-bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; overflow: hidden; flex-shrink: 0; }
     .home-filter-pill { display: inline-flex; align-items: center; gap: 5px; padding: 6px 12px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.15); background: rgba(255, 255, 255, 0.06); color: rgba(255, 255, 255, 0.75); font-size: 12px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
     .home-area-pill { border-color: rgba(254, 57, 127, 0.7); background: rgba(254, 57, 127, 0.15); color: #fff; max-width: 145px; }
@@ -2575,7 +2615,7 @@ export interface EditorGalleryItem {
     .phone-whats-hot-section { padding: 8px 0 16px; }
     .phone-whats-hot-row { display: flex; padding: 0 16px 8px; gap: 16px; overflow-x: auto; scrollbar-width: none; }
     .phone-whats-hot-card { width: 240px; min-width: 240px; max-width: 240px; border-radius: 18px; overflow: hidden; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; flex-shrink: 0; box-sizing: border-box; }
-    .whats-hot-promo-badge { position: absolute; bottom: 8px; left: 8px; width: 34px; height: 34px; border-radius: 50%; background: rgba(234, 179, 8, 0.95); border: 2px solid rgba(255, 255, 255, 0.5); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; color: #fff; z-index: 2; }
+    .whats-hot-promo-badge { position: absolute; bottom: 8px; left: 8px; width: 34px; height: 34px; border-radius: 50%; background: #fe397f; border: 2px solid #ffffff; box-shadow: 0 2px 8px rgba(254, 57, 127, 0.5); display: flex; align-items: center; justify-content: center; color: #fff; z-index: 2; }
     .whats-hot-card-body { padding: 12px 12px 14px; display: flex; flex-direction: column; flex: 1; box-sizing: border-box; min-width: 0; }
     .whats-hot-card-title { font-size: 13px; font-weight: 700; color: #fe397f; line-height: 1.3; margin: 0 0 2px; }
     .whats-hot-card-meta { font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.75); margin: 4px 0 0; display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -2588,7 +2628,7 @@ export interface EditorGalleryItem {
     .phone-banner-title { font-size: 16px; font-weight: 700; color: #fff; line-height: 1.3; margin: 0; min-width: 0; }
     .phone-banner-inline-icon { flex-shrink: 0; }
     .phone-banner-repeat-icon { color: rgba(255, 255, 255, 0.8); }
-    .phone-banner-promo-icon { color: #facc15; }
+    .phone-banner-promo-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #fe397f; border: 1.5px solid #ffffff; box-shadow: 0 2px 8px rgba(254, 57, 127, 0.5); color: #ffffff; }
     .phone-banner-meta { font-size: 14px; color: rgba(255, 255, 255, 0.8); line-height: 1.35; margin: 0; }
     .phone-banner-provider { font-size: 12px; color: rgba(255, 255, 255, 0.6); line-height: 1.35; margin: 2px 0 0; }
     .phone-home-section-peek { padding-top: 16px; }

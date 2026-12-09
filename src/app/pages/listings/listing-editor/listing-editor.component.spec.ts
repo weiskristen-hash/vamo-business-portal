@@ -558,7 +558,7 @@ describe('ListingEditorComponent', () => {
       expect(titles).toContain('Media & Photos');
       expect(titles).toContain('Schedule & Timing');
       expect(titles).toContain('Location & Area');
-      expect(titles).toContain('Pricing & Promotion');
+      expect(titles).toContain('Pricing & VAMO Secret');
 
       i18nService.setLang('es');
       fixture.detectChanges();
@@ -568,7 +568,13 @@ describe('ListingEditorComponent', () => {
       expect(titles).toContain('Fotos y Multimedia');
       expect(titles).toContain('Horario y Fechas');
       expect(titles).toContain('Ubicación y Zona');
-      expect(titles).toContain('Precios y Promoción');
+      expect(titles).toContain('Precios y VAMO Secret');
+
+      i18nService.setLang('fr');
+      fixture.detectChanges();
+      titles = Array.from(fixture.nativeElement.querySelectorAll('.section-title'))
+        .map((el: any) => el.textContent.trim());
+      expect(titles).toContain('Tarifs et VAMO Secret');
     });
 
     it('13. should translate section descriptions', () => {
@@ -757,17 +763,26 @@ describe('ListingEditorComponent', () => {
       expect(priceTabs.some((t) => t.includes('Consultar precio'))).toBe(true);
     });
 
-    it('26. should translate promotion toggle and promo text labels', () => {
+    it('26. should translate VAMO Secret toggle, description, label, and tip across EN, ES, and FR', () => {
       component.draft.hasPromotion = true;
       i18nService.setLang('en');
       fixture.detectChanges();
       let promoLabel = fixture.nativeElement.querySelector('.promotion-box .toggle-text');
-      expect(promoLabel.textContent.trim()).toBe('Highlight a Special Promotion or Deal');
+      expect(promoLabel.textContent.trim()).toBe('Offer a VAMO Secret');
+      expect(fixture.nativeElement.querySelector('.secret-description')?.textContent?.trim()).toContain('Reward VAMO users with an exclusive perk');
+      expect(fixture.nativeElement.querySelector('label[for="promo-text"]')?.textContent?.trim()).toBe("What's your VAMO Secret?");
 
       i18nService.setLang('es');
       fixture.detectChanges();
       promoLabel = fixture.nativeElement.querySelector('.promotion-box .toggle-text');
-      expect(promoLabel.textContent.trim()).toBe('Destacar una oferta o promoción especial');
+      expect(promoLabel.textContent.trim()).toBe('Ofrece un VAMO Secret');
+      expect(fixture.nativeElement.querySelector('label[for="promo-text"]')?.textContent?.trim()).toBe('¿Cuál es tu VAMO Secret?');
+
+      i18nService.setLang('fr');
+      fixture.detectChanges();
+      promoLabel = fixture.nativeElement.querySelector('.promotion-box .toggle-text');
+      expect(promoLabel.textContent.trim()).toBe('Proposer un VAMO Secret');
+      expect(fixture.nativeElement.querySelector('label[for="promo-text"]')?.textContent?.trim()).toBe('Quel est votre VAMO Secret ?');
     });
 
     it('27. should translate image upload dropzone copy', () => {

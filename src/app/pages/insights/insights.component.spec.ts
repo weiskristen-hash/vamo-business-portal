@@ -437,7 +437,7 @@ describe('InsightsComponent (Phase 3 Business Performance & Engagement)', () => 
     expect(el().querySelector('.ins-title')?.textContent?.trim()).toBe('Insights');
     expect(el().querySelector('[data-kpi="profile-views"] .kpi-label')?.textContent?.trim()).toBe('Profile Views');
     expect(el().querySelector('[data-kpi="whatsapp"] .kpi-label')?.textContent?.trim()).toBe('WhatsApp Clicks');
-    expect(el().querySelector('[data-kpi="promo-reveals"] .kpi-label')?.textContent?.trim()).toBe('Promotion Reveals');
+    expect(el().querySelector('[data-kpi="promo-reveals"] .kpi-label')?.textContent?.trim()).toBe('VAMO Secrets');
     expect(el().querySelector('[data-kpi="phone-clicks"] .kpi-label')?.textContent?.trim()).toBe('Phone Clicks');
     expect(el().querySelector('[data-kpi="reservations"] .kpi-label')?.textContent?.trim()).toBe('Reservation Requests');
     expect(el().querySelector('[data-range="all"]')?.textContent?.trim()).toBe('All');
@@ -448,7 +448,7 @@ describe('InsightsComponent (Phase 3 Business Performance & Engagement)', () => 
     expect(el().querySelector('[data-kpi="profile-views"] .kpi-label')?.textContent?.trim()).toBe('Vistas del perfil');
     expect(el().querySelector('[data-kpi="event-views"] .kpi-label')?.textContent?.trim()).toBe('Vistas de eventos');
     expect(el().querySelector('[data-kpi="whatsapp"] .kpi-label')?.textContent?.trim()).toBe('Clics de WhatsApp');
-    expect(el().querySelector('[data-kpi="promo-reveals"] .kpi-label')?.textContent?.trim()).toBe('Promociones reveladas');
+    expect(el().querySelector('[data-kpi="promo-reveals"] .kpi-label')?.textContent?.trim()).toBe('VAMO Secrets');
     expect(el().querySelector('[data-kpi="phone-clicks"] .kpi-label')?.textContent?.trim()).toBe('Clics en teléfono');
     expect(el().querySelector('[data-kpi="reservations"] .kpi-label')?.textContent?.trim()).toBe('Solicitudes de reserva');
     expect(el().querySelector('[data-kpi="bookmarks"] .kpi-label')?.textContent?.trim()).toBe('Guardados');

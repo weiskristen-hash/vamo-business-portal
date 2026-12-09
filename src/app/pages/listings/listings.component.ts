@@ -309,9 +309,14 @@ import { FitImageComponent } from '../../shared/components/fit-image/fit-image.c
                 <span class="meta-text truncate" [title]="event.address">{{ event.address }}</span>
               </div>
 
-              <!-- Promotion Callout if configured -->
-              <div class="meta-row promo-row" *ngIf="event.hasPromotion && event.promoText">
-                <span class="promo-icon">🎁</span>
+              <!-- VAMO Secret Callout if configured -->
+              <div class="meta-row promo-row" *ngIf="event.hasPromotion && event.promoText" title="VAMO Secret">
+                <span class="promo-icon vamo-secret-key-pill" aria-label="VAMO Secret">
+                  <svg width="14" height="14" viewBox="0 0 512 512" fill="none" stroke="#fe397f" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M230 282A118 118 0 1 1 278 216L456 372Q468 383 458 395L416 440Q407 448 398 440L362 400L336 424Q327 432 318 424L289 398Q278 387 288 376L312 349Z" stroke-width="34"></path>
+                    <circle cx="152" cy="171" r="35" stroke-width="26"></circle>
+                  </svg>
+                </span>
                 <span class="promo-text truncate" [title]="event.promoText">{{ event.promoText }}</span>
               </div>
             </div>

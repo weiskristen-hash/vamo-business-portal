@@ -1,12 +1,13 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { enTranslations } from './translations/en';
 import { esTranslations } from './translations/es';
+import { frTranslations } from './translations/fr';
 import { BUSINESS_TYPES, BusinessTypeOption } from '../models/provider.model';
 
 export { BUSINESS_TYPES };
-export type SupportedLang = 'en' | 'es';
+export type SupportedLang = 'en' | 'es' | 'fr';
 
-export const SUPPORTED_LANGS: SupportedLang[] = ['en', 'es'];
+export const SUPPORTED_LANGS: SupportedLang[] = ['en', 'es', 'fr'];
 export const FALLBACK_LANG: SupportedLang = 'en';
 export const LANG_PREF_KEY = 'vamo_lang';
 export const LANG_PARAM = 'lang';
@@ -14,6 +15,7 @@ export const LANG_PARAM = 'lang';
 const LANG_TO_LOCALE: Record<SupportedLang, string> = {
   en: 'en-US',
   es: 'es',
+  fr: 'fr',
 };
 
 // UI localization is separate from VAMO's content translation workflow.
@@ -23,6 +25,7 @@ const LANG_TO_LOCALE: Record<SupportedLang, string> = {
 export const BUSINESS_TYPE_OPTIONS: Record<SupportedLang, BusinessTypeOption[]> = {
   en: BUSINESS_TYPES,
   es: BUSINESS_TYPES,
+  fr: BUSINESS_TYPES,
 };
 
 @Injectable({ providedIn: 'root' })
@@ -30,6 +33,7 @@ export class I18nService {
   private readonly dictionaries: Record<SupportedLang, Record<string, any>> = {
     en: enTranslations,
     es: esTranslations,
+    fr: frTranslations,
   };
 
   readonly lang = signal<SupportedLang>(this.detectInitialLang());
@@ -103,7 +107,7 @@ export class I18nService {
     // 2. Persisted choice in localStorage ('vamo_lang')
     try {
       const saved = localStorage.getItem(LANG_PREF_KEY);
-      if (saved && (saved === 'en' || saved === 'es')) {
+      if (saved && (saved === 'en' || saved === 'es' || saved === 'fr')) {
         return saved as SupportedLang;
       }
     } catch {
@@ -114,8 +118,8 @@ export class I18nService {
     try {
       if (typeof navigator !== 'undefined' && navigator.language) {
         const browserCode = navigator.language.toLowerCase().split('-')[0];
-        if (browserCode === 'es') {
-          return 'es';
+        if (browserCode === 'es' || browserCode === 'fr') {
+          return browserCode as SupportedLang;
         }
       }
     } catch {
@@ -131,7 +135,7 @@ export class I18nService {
       if (typeof window !== 'undefined' && window.location) {
         const params = new URLSearchParams(window.location.search);
         const val = params.get(LANG_PARAM)?.toLowerCase();
-        if (val === 'en' || val === 'es') {
+        if (val === 'en' || val === 'es' || val === 'fr') {
           return val as SupportedLang;
         }
       }
