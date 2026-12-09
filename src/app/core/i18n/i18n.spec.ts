@@ -4,6 +4,7 @@ import { TranslatePipe } from './translate.pipe';
 import { LanguageSelectorComponent } from './language-selector.component';
 import { enTranslations } from './translations/en';
 import { esTranslations } from './translations/es';
+import { frTranslations } from './translations/fr';
 
 describe('I18n Parity & Language Switching System', () => {
   let service: I18nService;
@@ -36,8 +37,17 @@ describe('I18n Parity & Language Switching System', () => {
     });
 
     it('ignores unsupported language codes', () => {
-      service.setLang('fr' as any);
+      service.setLang('de' as any);
       expect(service.lang()).toBe('en');
+    });
+
+    it('supports French language switching and persistence', () => {
+      service.setLang('fr');
+      expect(service.lang()).toBe('fr');
+      expect(localStorage.getItem(LANG_PREF_KEY)).toBe('fr');
+      expect(service.dateLocale()).toBe('fr');
+      expect(service.t('EVENTS.PROMOTION.QUESTION')).toBe('Proposer un VAMO Secret');
+      expect(service.t('PORTAL.INSIGHTS.PROMO_REVEALS_LABEL')).toBe('VAMO Secrets');
     });
 
     it('computes correct dateLocale based on active language', () => {
@@ -122,18 +132,19 @@ describe('I18n Parity & Language Switching System', () => {
       expect(pipe.transform('ONBOARDING.CONTINUE')).toBe('Continuar');
     });
 
-    it('LanguageSelectorComponent renders both languages and switches active state', () => {
+    it('LanguageSelectorComponent renders all three languages (EN, ES, FR) and switches active state', () => {
       const fixture = TestBed.createComponent(LanguageSelectorComponent);
       fixture.detectChanges();
 
       const buttons = fixture.nativeElement.querySelectorAll('.lang-btn');
-      expect(buttons.length).toBe(2);
+      expect(buttons.length).toBe(3);
 
       // Default EN active
       service.setLang('en');
       fixture.detectChanges();
       expect(buttons[0].classList.contains('lang-btn--active')).toBe(true);
       expect(buttons[1].classList.contains('lang-btn--active')).toBe(false);
+      expect(buttons[2].classList.contains('lang-btn--active')).toBe(false);
 
       // Click ES
       buttons[1].click();
@@ -141,6 +152,15 @@ describe('I18n Parity & Language Switching System', () => {
       expect(service.lang()).toBe('es');
       expect(buttons[0].classList.contains('lang-btn--active')).toBe(false);
       expect(buttons[1].classList.contains('lang-btn--active')).toBe(true);
+      expect(buttons[2].classList.contains('lang-btn--active')).toBe(false);
+
+      // Click FR
+      buttons[2].click();
+      fixture.detectChanges();
+      expect(service.lang()).toBe('fr');
+      expect(buttons[0].classList.contains('lang-btn--active')).toBe(false);
+      expect(buttons[1].classList.contains('lang-btn--active')).toBe(false);
+      expect(buttons[2].classList.contains('lang-btn--active')).toBe(true);
     });
   });
 
@@ -183,15 +203,18 @@ describe('I18n Parity & Language Switching System', () => {
       return keys;
     }
 
-    it('en and es dictionaries must have 100% identical recursive key structures', () => {
+    it('en, es, and fr dictionaries must cover all English leaf keys without missing keys', () => {
       const enKeys = new Set(extractLeafKeys(enTranslations));
       const esKeys = new Set(extractLeafKeys(esTranslations));
+      const frKeys = new Set(extractLeafKeys(frTranslations));
 
       const missingInEs = [...enKeys].filter((k) => !esKeys.has(k)).sort();
       const missingInEn = [...esKeys].filter((k) => !enKeys.has(k)).sort();
+      const missingInFr = [...enKeys].filter((k) => !frKeys.has(k)).sort();
 
       expect(missingInEs, `Missing translation keys in ES (${missingInEs.length})`).toEqual([]);
       expect(missingInEn, `Missing translation keys in EN (${missingInEn.length})`).toEqual([]);
+      expect(missingInFr, `Missing translation keys in FR (${missingInFr.length})`).toEqual([]);
     });
 
     it('fails when an English key is added without Spanish', () => {

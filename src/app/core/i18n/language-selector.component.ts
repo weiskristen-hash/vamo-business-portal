@@ -27,6 +27,16 @@ import { I18nService, SupportedLang } from './i18n.service';
       >
         ES
       </button>
+      <span class="lang-divider" aria-hidden="true">|</span>
+      <button
+        type="button"
+        class="lang-btn"
+        [class.lang-btn--active]="i18n.lang() === 'fr'"
+        (click)="switchLang('fr')"
+        [attr.aria-pressed]="i18n.lang() === 'fr'"
+      >
+        FR
+      </button>
     </div>
   `,
   styles: [`
