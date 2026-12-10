@@ -35,6 +35,13 @@ import {
   clearSavedPromoCode,
   getSavedPromoCode,
 } from '../../core/utils/promo-code.util';
+import {
+  captureBusinessAcquisition,
+  clearSavedPlanSelection,
+  emitBusinessAcquisitionMilestone,
+  getSavedPlanSelection,
+  matchStripePlanByKey,
+} from '../../core/utils/business-acquisition.util';
 import type { Stripe, StripeElements } from '@stripe/stripe-js';
 
 @Component({
@@ -3634,9 +3641,22 @@ export class BillingComponent implements OnInit, OnDestroy {
       this.route.snapshot?.queryParamMap?.get('promo') ??
       (this.route.snapshot as any)?.queryParams?.['promo'];
     capturePromoCode(promoParam);
+    const capturedAcq = captureBusinessAcquisition(
+      this.route.snapshot?.queryParamMap,
+      this.router?.url,
+      (this.route.snapshot as any)?.queryParams,
+    );
+    if (
+      capturedAcq.context.lang === 'en' ||
+      capturedAcq.context.lang === 'es' ||
+      capturedAcq.context.lang === 'fr'
+    ) {
+      this.i18n.setLang(capturedAcq.context.lang);
+    }
     const utmSource =
       this.route.snapshot?.queryParamMap?.get('utm_source') ??
       this.route.snapshot?.queryParamMap?.get('source') ??
+      capturedAcq.context.utm_source ??
       'billing';
     this.featuredAcquisitionSource.set(utmSource || 'billing');
 
@@ -3650,6 +3670,28 @@ export class BillingComponent implements OnInit, OnDestroy {
     await this.loadInitialData();
     await this.handleCardSetupRedirectIfPresent();
     await this.handleCheckoutRedirectIfPresent();
+
+    const rawParams = (this.route.snapshot as any)?.queryParams ?? {};
+    const isStripeReturn = Boolean(
+      this.route.snapshot?.queryParamMap?.get('checkout_redirect') ??
+        rawParams['checkout_redirect'] ??
+        this.route.snapshot?.queryParamMap?.get('card_setup') ??
+        rawParams['card_setup'] ??
+        this.route.snapshot?.queryParamMap?.get('addon_redirect') ??
+        rawParams['addon_redirect'] ??
+        this.route.snapshot?.queryParamMap?.get('payment_intent') ??
+        rawParams['payment_intent'],
+    );
+    const isFeaturedPackageIntent = this.route.snapshot?.queryParamMap?.get('package') === 'featured';
+
+    if (!isStripeReturn && !isFeaturedPackageIntent && this.subscription() === null && !this.selectedPlan()) {
+      const requestedPlanKey = capturedAcq.plan ?? getSavedPlanSelection();
+      const matchedPlan = matchStripePlanByKey(this.plans(), requestedPlanKey);
+      if (matchedPlan) {
+        clearSavedPlanSelection();
+        this.selectPlan(matchedPlan);
+      }
+    }
 
     if (this.route.snapshot?.queryParamMap?.get('package') === 'featured' && typeof document !== 'undefined') {
       setTimeout(() => {
@@ -4785,6 +4827,11 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.planChangePreview.set(null);
 
     if (nextPlan && !this.subscription()) {
+      emitBusinessAcquisitionMilestone('business_checkout_started', {
+        selected_plan: nextPlan.tier,
+        lang: this.i18n.lang(),
+        page_path: '/app/billing',
+      });
       this.reviewSubscriptionSnapshot.set(null);
       this.reviewTargetPriceId.set(null);
       this.prefillPromoCodeIfEligible();

@@ -18,6 +18,11 @@ import { GeoJsonPoint } from '../../../core/models/provider.model';
 import { isValidPhone } from '../../../core/utils/phone';
 import { PhoneInputComponent } from '../../../shared/components/phone-input/phone-input.component';
 import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo-code.util';
+import {
+  captureBusinessAcquisition,
+  emitBusinessAcquisitionMilestone,
+  getSavedPlanSelection,
+} from '../../../core/utils/business-acquisition.util';
 
 export type OnboardingStep =
   | 'area'
@@ -120,6 +125,16 @@ export class OnboardingComponent implements OnInit {
       extractPromoFromUrl(this.router.url);
     capturePromoCode(promoParam);
 
+    const acq = captureBusinessAcquisition(
+      this.route.snapshot.queryParamMap,
+      this.router.url,
+      (this.route.snapshot as any)?.queryParams,
+    );
+    const langParam = acq.context.lang;
+    if (langParam === 'en' || langParam === 'es' || langParam === 'fr') {
+      this.i18n.setLang(langParam);
+    }
+
     const mode = this.route.snapshot.queryParamMap.get('mode');
     const social = this.route.snapshot.queryParamMap.get('social');
     let currentUser = this.authService.currentUser;
@@ -134,6 +149,13 @@ export class OnboardingComponent implements OnInit {
 
     if (currentUser) {
       if (currentUser.provider_link?.id) {
+        if (acq.plan) {
+          await this.router.navigate(['/app/billing'], {
+            queryParams: { plan: acq.plan },
+            replaceUrl: true,
+          });
+          return;
+        }
         await this.router.navigateByUrl('/app/overview');
         return;
       }
@@ -157,6 +179,10 @@ export class OnboardingComponent implements OnInit {
       if (isDirectRegister) {
         this.isDirectEntry.set(true);
         this.currentStep.set('business-register');
+        emitBusinessAcquisitionMilestone('business_registration_started', {
+          lang: this.i18n.lang(),
+          page_path: '/register',
+        });
       } else if (
         stepParam === 'business-pitch' ||
         stepParam === 'area' ||
@@ -386,8 +412,21 @@ export class OnboardingComponent implements OnInit {
 
       await this.authService.createProviderAndLink(providerPayload);
 
-      // Downstream route directly to first event creation on business portal
-      await this.router.navigate(['/app/listings/create'], { replaceUrl: true });
+      emitBusinessAcquisitionMilestone('business_registration_completed', {
+        lang: this.i18n.lang(),
+        page_path: '/register',
+      });
+
+      const pendingPlan = getSavedPlanSelection();
+      if (pendingPlan) {
+        await this.router.navigate(['/app/billing'], {
+          queryParams: { plan: pendingPlan },
+          replaceUrl: true,
+        });
+      } else {
+        // Downstream route directly to first event creation on business portal
+        await this.router.navigate(['/app/listings/create'], { replaceUrl: true });
+      }
     } catch (err: any) {
       this.errorMessage.set(this.customerErrorService.toCustomerMessage(err, 'save'));
     } finally {
