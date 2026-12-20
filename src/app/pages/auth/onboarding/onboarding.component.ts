@@ -21,7 +21,9 @@ import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo
 import {
   captureBusinessAcquisition,
   emitBusinessAcquisitionMilestone,
+  flushPendingAmbassadorReferrals,
   getSavedPlanSelection,
+  syncAmbassadorRegistrationReferral,
 } from '../../../core/utils/business-acquisition.util';
 
 export type OnboardingStep =
@@ -411,6 +413,19 @@ export class OnboardingComponent implements OnInit {
       delete providerPayload['translation_status'];
 
       await this.authService.createProviderAndLink(providerPayload);
+
+      const createdProviderId = String(this.authService.currentUser?.provider_link?.id || '');
+      const accessToken = await this.authService.getToken().catch(() => null);
+      void syncAmbassadorRegistrationReferral({
+        directus_provider_id: createdProviderId,
+        business_name: this.businessName,
+        access_token: accessToken,
+        business_email: providerPayload['email'],
+        business_phone: this.businessPhone,
+        business_whatsapp: waNumber,
+        business_city: area.name,
+        business_type: this.businessType,
+      });
 
       emitBusinessAcquisitionMilestone('business_registration_completed', {
         lang: this.i18n.lang(),
