@@ -285,6 +285,7 @@ export function emitBusinessAcquisitionMilestone(
 export interface AmbassadorRegistrationSyncInput {
   directus_provider_id: string;
   business_name: string;
+  access_token?: string | null;
   business_email?: string | null;
   business_phone?: string | null;
   business_whatsapp?: string | null;
@@ -357,15 +358,24 @@ export async function syncAmbassadorRegistrationReferral(
     return { sent: false, queued: true, event_id: eventId };
   }
 
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = typeof input.access_token === 'string' ? input.access_token.trim() : '';
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
   try {
     const resp = await doFetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
       keepalive: true,
     });
     if (resp.ok && resp.status !== 202) {
-      return { sent: true, queued: false, event_id: eventId };
+      const body = await resp.json().catch(() => ({} as Record<string, unknown>));
+      if (body && (body['synced'] === true || body['durable_queued'] === true)) {
+        return { sent: true, queued: false, event_id: eventId };
+      }
     }
   } catch {
     // Non-blocking: queue for retry so business registration never fails
@@ -380,27 +390,34 @@ export async function syncAmbassadorRegistrationReferral(
 }
 
 export async function flushPendingAmbassadorReferrals(
-  options?: { endpoint?: string; fetchFn?: typeof fetch },
+  options?: { endpoint?: string; fetchFn?: typeof fetch; accessToken?: string | null },
 ): Promise<number> {
   const queue = readPendingReferralQueue();
   if (!queue.length) return 0;
   const doFetch = options?.fetchFn || (typeof fetch === 'function' ? fetch : null);
   if (!doFetch) return 0;
   const endpoint = options?.endpoint || PORTAL_REFERRAL_SYNC_PATH;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.accessToken) {
+    headers['Authorization'] = `Bearer ${options.accessToken.trim()}`;
+  }
   const remaining: Record<string, unknown>[] = [];
   let flushed = 0;
   for (const item of queue) {
     try {
       const resp = await doFetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(item),
       });
       if (resp.ok && resp.status !== 202) {
-        flushed += 1;
-      } else {
-        remaining.push(item);
+        const body = await resp.json().catch(() => ({} as Record<string, unknown>));
+        if (body && (body['synced'] === true || body['durable_queued'] === true)) {
+          flushed += 1;
+          continue;
+        }
       }
+      remaining.push(item);
     } catch {
       remaining.push(item);
     }

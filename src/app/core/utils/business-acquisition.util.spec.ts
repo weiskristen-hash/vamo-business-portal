@@ -142,11 +142,12 @@ describe('business-acquisition.util', () => {
     expect(persisted.vamo_ref).toBe('vf_1637af8a6ca0');
     expect(persisted.vamo_qr).toBe('vfb-6a01161562');
 
-    const failingFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'queued_for_retry' }), { status: 202 }));
+    const failingFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'delivery_failed', synced: false, durable_queued: false }), { status: 503 }));
     const res1 = await syncAmbassadorRegistrationReferral(
       {
         directus_provider_id: 'prov-101',
         business_name: 'Ocean Breeze Restaurant',
+        access_token: 'directus-jwt-123',
         business_email: 'owner@oceanbreeze.do',
         business_city: 'Las Terrenas',
       },
@@ -155,21 +156,80 @@ describe('business-acquisition.util', () => {
     expect(res1.sent).toBe(false);
     expect(res1.queued).toBe(true);
 
-    const okFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'processed' }), { status: 200 }));
-    const flushed = await flushPendingAmbassadorReferrals({ fetchFn: okFetch as unknown as typeof fetch });
+    // HTTP 202 without synced/durable_queued must NOT mark referral as completed
+    const ambiguous202 = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'queued_for_retry', synced: false, durable_queued: false }), { status: 202 }));
+    const flushed202 = await flushPendingAmbassadorReferrals({ fetchFn: ambiguous202 as unknown as typeof fetch, accessToken: 'directus-jwt-123' });
+    expect(flushed202).toBe(0);
+
+    const okFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'processed', synced: true, durable_queued: false }), { status: 200 }));
+    const flushed = await flushPendingAmbassadorReferrals({ fetchFn: okFetch as unknown as typeof fetch, accessToken: 'directus-jwt-123' });
     expect(flushed).toBe(1);
     expect(okFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('signs server-to-server referral requests in Cloudflare Worker without exposing secrets', async () => {
-    const upstreamSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'processed' }), { status: 200 }));
-    const req = new Request('https://business.vamo-app.com/api/referral/registration', {
+  it('requires Directus auth, verifies provider ownership, blocks spoofing, and falls back to durable server-side outbox on CRM outage', async () => {
+    // 1. Unauthenticated request rejected with 401
+    const unauthReq = new Request('https://business.vamo-app.com/api/referral/registration', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ directus_provider_id: 'prov-101', vamo_ref: 'vf_1637af8a6ca0' }),
+    });
+    const unauthResp = await handleReferralRegistrationProxy(unauthReq, { VAMO_CRM_SYNC_SECRET: 'test-sync-secret' });
+    expect(unauthResp.status).toBe(401);
+
+    // 2. Authenticated user who does NOT own the specified provider is rejected with 403
+    const mismatchFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: { id: 'usr-1', email: 'real@biz.do', provider_link: { id: 'prov-OTHER', name: 'Other Biz' } } }), { status: 200 }),
+    );
+    const mismatchReq = new Request('https://business.vamo-app.com/api/referral/registration', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-jwt' },
+      body: JSON.stringify({ directus_provider_id: 'prov-101', vamo_ref: 'vf_1637af8a6ca0' }),
+    });
+    const mismatchResp = await handleReferralRegistrationProxy(
+      mismatchReq,
+      { DIRECTUS_URL: 'https://api.vamo-app.com', VAMO_CRM_SYNC_SECRET: 'test-sync-secret' },
+      mismatchFetch as unknown as typeof fetch,
+    );
+    expect(mismatchResp.status).toBe(403);
+
+    // 3. Verified Directus owner -> uses authoritative Directus fields & signs HMAC to CRM; on CRM 503 falls back to Command Center durable outbox
+    const fetchWithFallback = vi.fn(async (url: string) => {
+      if (url.startsWith('https://api.vamo-app.com/users/me')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: 'usr-1',
+              email: 'owner@oceanbreeze.do',
+              provider_link: {
+                id: 'prov-101',
+                name: 'Ocean Breeze Authoritative',
+                email: 'owner@oceanbreeze.do',
+                phone: '+18095551234',
+                wa_number: '+18095551234',
+                city: 'Las Terrenas',
+                business_type: 'restaurant',
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://crm.vamo-app.com/api/internal/portal/business-registration') {
+        return new Response('CRM temporarily down', { status: 503 });
+      }
+      if (url === 'https://command.vamo-app.com/api/internal/portal/referral-outbox') {
+        return new Response(JSON.stringify({ status: 'queued', event_id: 'portal_reg_prov-101_vf_1637af8a6ca0' }), { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    const verifiedReq = new Request('https://business.vamo-app.com/api/referral/registration', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-jwt' },
       body: JSON.stringify({
-        event_id: 'portal_reg_prov-101_vf_1637af8a6ca0',
         directus_provider_id: 'prov-101',
-        business_name: 'Ocean Breeze Restaurant',
+        business_name: 'SPOOFED NAME FROM BROWSER',
         vamo_ref: 'vf_1637af8a6ca0',
         vamo_qr: 'vfb-6a01161562',
         ambassador_user_id: 'spoofed-client-id',
@@ -177,26 +237,31 @@ describe('business-acquisition.util', () => {
     });
 
     const resp = await handleReferralRegistrationProxy(
-      req,
-      { VAMO_CRM_URL: 'https://crm.vamo-app.com', VAMO_CRM_SYNC_SECRET: 'test-sync-secret' },
-      upstreamSpy as unknown as typeof fetch,
+      verifiedReq,
+      {
+        DIRECTUS_URL: 'https://api.vamo-app.com',
+        VAMO_CRM_URL: 'https://crm.vamo-app.com',
+        VAMO_COMMAND_CENTER_URL: 'https://command.vamo-app.com',
+        VAMO_CRM_SYNC_SECRET: 'test-sync-secret',
+      },
+      fetchWithFallback as unknown as typeof fetch,
     );
     expect(resp.status).toBe(200);
-    expect(upstreamSpy).toHaveBeenCalledTimes(1);
-    const [targetUrl, init] = upstreamSpy.mock.calls[0];
-    expect(targetUrl).toBe('https://crm.vamo-app.com/api/internal/portal/business-registration');
-    const hdrs = init.headers as Record<string, string>;
-    expect(hdrs['X-VAMO-Timestamp']).toBeTruthy();
-    expect(hdrs['X-VAMO-Nonce']).toBeTruthy();
-    expect(hdrs['X-VAMO-Signature']).toMatch(/^[a-f0-9]{64}$/);
-    expect(String(init.body)).not.toContain('spoofed-client-id');
+    const body = await resp.json();
+    expect(body.durable_queued).toBe(true);
+    expect(body.synced).toBe(false);
+    // Verify Directus-authoritative business name was sent (NOT spoofed browser name or ambassador ID)
+    const crmCall = fetchWithFallback.mock.calls.find((c) => c[0] === 'https://crm.vamo-app.com/api/internal/portal/business-registration');
+    expect(crmCall).toBeTruthy();
+    const sentBody = String((crmCall![1] as RequestInit).body);
+    expect(sentBody).toContain('Ocean Breeze Authoritative');
+    expect(sentBody).not.toContain('SPOOFED NAME FROM BROWSER');
+    expect(sentBody).not.toContain('spoofed-client-id');
 
-    const badReq = new Request('https://business.vamo-app.com/api/referral/registration', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vamo_ref: 'bad token with spaces!!' }),
-    });
-    const badResp = await handleReferralRegistrationProxy(badReq, { VAMO_CRM_SYNC_SECRET: 'test' });
-    expect(badResp.status).toBe(400);
+    // Verify Command Center durable outbox received HMAC-signed fallback
+    const outboxCall = fetchWithFallback.mock.calls.find((c) => c[0] === 'https://command.vamo-app.com/api/internal/portal/referral-outbox');
+    expect(outboxCall).toBeTruthy();
+    const outboxHdrs = (outboxCall![1] as RequestInit).headers as Record<string, string>;
+    expect(outboxHdrs['X-VAMO-Signature']).toMatch(/^[a-f0-9]{64}$/);
   });
 });

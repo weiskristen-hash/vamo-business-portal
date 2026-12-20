@@ -415,9 +415,11 @@ export class OnboardingComponent implements OnInit {
       await this.authService.createProviderAndLink(providerPayload);
 
       const createdProviderId = String(this.authService.currentUser?.provider_link?.id || '');
+      const accessToken = await this.authService.getToken().catch(() => null);
       void syncAmbassadorRegistrationReferral({
         directus_provider_id: createdProviderId,
         business_name: this.businessName,
+        access_token: accessToken,
         business_email: providerPayload['email'],
         business_phone: this.businessPhone,
         business_whatsapp: waNumber,
