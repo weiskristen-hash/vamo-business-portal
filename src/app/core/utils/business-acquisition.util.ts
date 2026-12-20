@@ -5,8 +5,12 @@ export type BusinessSubscriptionPlanKey = 'starter' | 'basic' | 'advanced';
 
 export const PENDING_BUSINESS_PLAN_KEY = 'vamo_pending_business_plan';
 export const BUSINESS_ACQUISITION_CTX_KEY = 'vamo_business_acquisition_ctx';
+export const BUSINESS_REFERRAL_PERSIST_KEY = 'vamo_business_referral_ctx_v1';
+export const PENDING_REFERRAL_SYNC_QUEUE_KEY = 'vamo_pending_referral_registrations_v1';
 export const BUSINESS_ACQUISITION_MILESTONE_PREFIX = 'vamo_biz_milestone_v1:';
 export const CONVERSION_BEACON_URL = 'https://vamo-app.com/r/conversion/event';
+export const PORTAL_REFERRAL_SYNC_PATH = '/api/referral/registration';
+const REFERRAL_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 const VALID_PLANS = new Set<BusinessSubscriptionPlanKey>(['starter', 'basic', 'advanced']);
 
@@ -21,6 +25,7 @@ const ACQUISITION_PARAM_KEYS = [
   'vamo_click_id',
   'vamo_link',
   'vamo_qr',
+  'vamo_ref',
   'crm_lead_id',
   'crm_campaign_id',
   'crm_channel',
@@ -59,15 +64,33 @@ export function extractQueryParamsFromUrl(url: string | null | undefined): URLSe
 }
 
 export function getSavedAcquisitionContext(): BusinessAcquisitionContext {
-  if (typeof window === 'undefined' || !window.sessionStorage) return {};
+  if (typeof window === 'undefined') return {};
+  let merged: BusinessAcquisitionContext = {};
   try {
-    const raw = window.sessionStorage.getItem(BUSINESS_ACQUISITION_CTX_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as BusinessAcquisitionContext) : {};
+    const lsRaw = window.localStorage?.getItem(BUSINESS_REFERRAL_PERSIST_KEY);
+    if (lsRaw) {
+      const parsed = JSON.parse(lsRaw);
+      if (parsed && typeof parsed === 'object' && (!parsed.expiresAt || Date.now() < parsed.expiresAt)) {
+        merged = { ...(parsed.context || {}) };
+      } else {
+        window.localStorage?.removeItem(BUSINESS_REFERRAL_PERSIST_KEY);
+      }
+    }
   } catch {
-    return {};
+    // Ignore storage restrictions
   }
+  try {
+    const raw = window.sessionStorage?.getItem(BUSINESS_ACQUISITION_CTX_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        merged = { ...merged, ...(parsed as BusinessAcquisitionContext) };
+      }
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+  return merged;
 }
 
 export function captureBusinessAcquisition(
@@ -103,11 +126,21 @@ export function captureBusinessAcquisition(
     }
   }
 
-  if (mutated && typeof window !== 'undefined' && window.sessionStorage) {
+  if (mutated && typeof window !== 'undefined') {
     try {
-      window.sessionStorage.setItem(BUSINESS_ACQUISITION_CTX_KEY, JSON.stringify(existing));
+      window.sessionStorage?.setItem(BUSINESS_ACQUISITION_CTX_KEY, JSON.stringify(existing));
     } catch {
       // Ignore storage restrictions
+    }
+    if (existing.vamo_ref || existing.vamo_qr) {
+      try {
+        window.localStorage?.setItem(
+          BUSINESS_REFERRAL_PERSIST_KEY,
+          JSON.stringify({ context: existing, expiresAt: Date.now() + REFERRAL_TTL_MS }),
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
     }
   }
 
@@ -150,6 +183,7 @@ export function hasTrackableAcquisitionContext(ctx: BusinessAcquisitionContext):
       ctx.vamo_click_id ||
       ctx.vamo_link ||
       ctx.vamo_qr ||
+      ctx.vamo_ref ||
       ctx.crm_lead_id ||
       ctx.crm_campaign_id ||
       ctx.plan,
@@ -211,6 +245,7 @@ export function emitBusinessAcquisitionMilestone(
     vamo_click_id: ctx.vamo_click_id || '',
     vamo_link: ctx.vamo_link || '',
     vamo_qr: ctx.vamo_qr || '',
+    vamo_ref: ctx.vamo_ref || '',
     crm_lead_id: ctx.crm_lead_id || '',
     crm_campaign_id: ctx.crm_campaign_id || '',
     crm_channel: ctx.crm_channel || '',
@@ -245,4 +280,131 @@ export function emitBusinessAcquisitionMilestone(
   }
 
   return false;
+}
+
+export interface AmbassadorRegistrationSyncInput {
+  directus_provider_id: string;
+  business_name: string;
+  business_email?: string | null;
+  business_phone?: string | null;
+  business_whatsapp?: string | null;
+  business_city?: string | null;
+  business_type?: string | null;
+}
+
+function readPendingReferralQueue(): Record<string, unknown>[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(PENDING_REFERRAL_SYNC_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingReferralQueue(items: Record<string, unknown>[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (!items.length) {
+      window.localStorage.removeItem(PENDING_REFERRAL_SYNC_QUEUE_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_REFERRAL_SYNC_QUEUE_KEY, JSON.stringify(items.slice(-10)));
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export async function syncAmbassadorRegistrationReferral(
+  input: AmbassadorRegistrationSyncInput,
+  options?: { endpoint?: string; fetchFn?: typeof fetch },
+): Promise<{ sent: boolean; queued: boolean; event_id?: string }> {
+  const ctx = getSavedAcquisitionContext();
+  const vamoRef = sanitizeParamValue(ctx.vamo_ref, 80);
+  const vamoQr = sanitizeParamValue(ctx.vamo_qr, 64);
+  if (!vamoRef && !vamoQr) {
+    return { sent: false, queued: false };
+  }
+
+  const providerId = sanitizeParamValue(String(input.directus_provider_id || ''), 64) || '';
+  const eventId = `portal_reg_${providerId || Date.now()}_${vamoRef || vamoQr}`;
+  const payload: Record<string, unknown> = {
+    event_id: eventId,
+    directus_provider_id: providerId,
+    business_name: sanitizeParamValue(input.business_name, 255) || '',
+    vamo_ref: vamoRef,
+    vamo_qr: vamoQr,
+    business_email: sanitizeParamValue(input.business_email, 255) || '',
+    business_phone: sanitizeParamValue(input.business_phone, 64) || '',
+    business_whatsapp: sanitizeParamValue(input.business_whatsapp, 64) || '',
+    business_city: sanitizeParamValue(input.business_city, 120) || '',
+    business_type: sanitizeParamValue(input.business_type, 80) || '',
+    utm_source: ctx.utm_source || '',
+    utm_medium: ctx.utm_medium || '',
+    utm_campaign: ctx.utm_campaign || '',
+  };
+
+  const doFetch = options?.fetchFn || (typeof fetch === 'function' ? fetch : null);
+  const endpoint = options?.endpoint || PORTAL_REFERRAL_SYNC_PATH;
+  if (!doFetch) {
+    const q = readPendingReferralQueue();
+    if (!q.some((x) => x['event_id'] === eventId)) {
+      q.push(payload);
+      writePendingReferralQueue(q);
+    }
+    return { sent: false, queued: true, event_id: eventId };
+  }
+
+  try {
+    const resp = await doFetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    });
+    if (resp.ok && resp.status !== 202) {
+      return { sent: true, queued: false, event_id: eventId };
+    }
+  } catch {
+    // Non-blocking: queue for retry so business registration never fails
+  }
+
+  const q = readPendingReferralQueue();
+  if (!q.some((x) => x['event_id'] === eventId)) {
+    q.push(payload);
+    writePendingReferralQueue(q);
+  }
+  return { sent: false, queued: true, event_id: eventId };
+}
+
+export async function flushPendingAmbassadorReferrals(
+  options?: { endpoint?: string; fetchFn?: typeof fetch },
+): Promise<number> {
+  const queue = readPendingReferralQueue();
+  if (!queue.length) return 0;
+  const doFetch = options?.fetchFn || (typeof fetch === 'function' ? fetch : null);
+  if (!doFetch) return 0;
+  const endpoint = options?.endpoint || PORTAL_REFERRAL_SYNC_PATH;
+  const remaining: Record<string, unknown>[] = [];
+  let flushed = 0;
+  for (const item of queue) {
+    try {
+      const resp = await doFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item),
+      });
+      if (resp.ok && resp.status !== 202) {
+        flushed += 1;
+      } else {
+        remaining.push(item);
+      }
+    } catch {
+      remaining.push(item);
+    }
+  }
+  writePendingReferralQueue(remaining);
+  return flushed;
 }

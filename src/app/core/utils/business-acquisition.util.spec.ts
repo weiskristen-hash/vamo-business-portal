@@ -4,11 +4,14 @@ import {
   captureBusinessAcquisition,
   clearSavedPlanSelection,
   emitBusinessAcquisitionMilestone,
+  flushPendingAmbassadorReferrals,
   getSavedAcquisitionContext,
   getSavedPlanSelection,
   matchStripePlanByKey,
   normalizePlanSelection,
+  syncAmbassadorRegistrationReferral,
 } from './business-acquisition.util';
+import { handleReferralRegistrationProxy } from '../../../server/worker';
 import type { StripePlan } from '../services/stripe.service';
 
 describe('business-acquisition.util', () => {
@@ -125,5 +128,75 @@ describe('business-acquisition.util', () => {
     );
     expect(optedOut).toBe(false);
     expect(sendBeaconSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists vamo_ref and vamo_qr across session clears and queues retries on CRM outage', async () => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    captureBusinessAcquisition(
+      null,
+      '/register?vamo_ref=vf_1637af8a6ca0&vamo_qr=vfb-6a01161562&utm_source=vamo_field',
+    );
+    window.sessionStorage.clear();
+    const persisted = getSavedAcquisitionContext();
+    expect(persisted.vamo_ref).toBe('vf_1637af8a6ca0');
+    expect(persisted.vamo_qr).toBe('vfb-6a01161562');
+
+    const failingFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'queued_for_retry' }), { status: 202 }));
+    const res1 = await syncAmbassadorRegistrationReferral(
+      {
+        directus_provider_id: 'prov-101',
+        business_name: 'Ocean Breeze Restaurant',
+        business_email: 'owner@oceanbreeze.do',
+        business_city: 'Las Terrenas',
+      },
+      { fetchFn: failingFetch as unknown as typeof fetch },
+    );
+    expect(res1.sent).toBe(false);
+    expect(res1.queued).toBe(true);
+
+    const okFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'processed' }), { status: 200 }));
+    const flushed = await flushPendingAmbassadorReferrals({ fetchFn: okFetch as unknown as typeof fetch });
+    expect(flushed).toBe(1);
+    expect(okFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs server-to-server referral requests in Cloudflare Worker without exposing secrets', async () => {
+    const upstreamSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'processed' }), { status: 200 }));
+    const req = new Request('https://business.vamo-app.com/api/referral/registration', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event_id: 'portal_reg_prov-101_vf_1637af8a6ca0',
+        directus_provider_id: 'prov-101',
+        business_name: 'Ocean Breeze Restaurant',
+        vamo_ref: 'vf_1637af8a6ca0',
+        vamo_qr: 'vfb-6a01161562',
+        ambassador_user_id: 'spoofed-client-id',
+      }),
+    });
+
+    const resp = await handleReferralRegistrationProxy(
+      req,
+      { VAMO_CRM_URL: 'https://crm.vamo-app.com', VAMO_CRM_SYNC_SECRET: 'test-sync-secret' },
+      upstreamSpy as unknown as typeof fetch,
+    );
+    expect(resp.status).toBe(200);
+    expect(upstreamSpy).toHaveBeenCalledTimes(1);
+    const [targetUrl, init] = upstreamSpy.mock.calls[0];
+    expect(targetUrl).toBe('https://crm.vamo-app.com/api/internal/portal/business-registration');
+    const hdrs = init.headers as Record<string, string>;
+    expect(hdrs['X-VAMO-Timestamp']).toBeTruthy();
+    expect(hdrs['X-VAMO-Nonce']).toBeTruthy();
+    expect(hdrs['X-VAMO-Signature']).toMatch(/^[a-f0-9]{64}$/);
+    expect(String(init.body)).not.toContain('spoofed-client-id');
+
+    const badReq = new Request('https://business.vamo-app.com/api/referral/registration', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vamo_ref: 'bad token with spaces!!' }),
+    });
+    const badResp = await handleReferralRegistrationProxy(badReq, { VAMO_CRM_SYNC_SECRET: 'test' });
+    expect(badResp.status).toBe(400);
   });
 });
