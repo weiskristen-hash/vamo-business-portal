@@ -913,6 +913,8 @@ export const frTranslations: Record<string, any> = {
       "SCREEN_1_ALT": "Application mobile VAMO affichant les événements et tendances à Las Terrenas",
       "SCREEN_2_CAPTION": "Profil Entreprise",
       "SCREEN_2_ALT": "Application mobile VAMO affichant un profil d'établissement local avec carte et contact",
+      "CATEGORIES_SECTION_TITLE": "Votre entreprise a sa place sur VAMO",
+      "CATEGORIES_SECTION_MORE": "Et bien plus encore.",
       "WHY_TITLE": "Pourquoi VAMO ?",
       "WHY_SUB": "Conçu pour les restaurants, excursions, établissements locaux et organisateurs d'événements.",
       "WHY_1_TITLE": "Touchez résidents et voyageurs",

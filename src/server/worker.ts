@@ -277,6 +277,9 @@ interface WorkerLandingCopy {
   headline: string;
   lead: string;
   cta: string;
+  categoriesTitle: string;
+  categories: string[];
+  categoriesMore: string;
   whyTitle: string;
   whyItems: string[];
   howTitle: string;
@@ -298,6 +301,18 @@ const WORKER_LANDING_COPY: Record<WorkerLang, WorkerLandingCopy> = {
     headline: 'Get discovered. Get more customers.',
     lead: 'Connect your business with locals and travelers looking for things to do in the Dominican Republic.',
     cta: 'Start Your First Month Free',
+    categoriesTitle: 'Your Business Belongs on VAMO',
+    categories: [
+      'Food & Drink',
+      'Live Music & Nightlife',
+      'Excursions & Rentals',
+      'Sports & Outdoor',
+      'Yoga & Wellness',
+      'Arts & Culture',
+      'Personalized Services',
+      'Celebrations & Festivities',
+    ],
+    categoriesMore: 'And so much more.',
     whyTitle: 'Why VAMO?',
     whyItems: [
       'Reach locals and travelers across the Dominican Republic on mobile app and web.',
@@ -375,6 +390,18 @@ const WORKER_LANDING_COPY: Record<WorkerLang, WorkerLandingCopy> = {
     headline: 'Haz que te descubran. Consigue más clientes.',
     lead: 'Conecta tu negocio con residentes y viajeros que buscan qué hacer en la República Dominicana.',
     cta: 'Comienza tu primer mes gratis',
+    categoriesTitle: 'Tu negocio tiene su lugar en VAMO',
+    categories: [
+      'Comida y Bebida',
+      'Música en Vivo y Vida Nocturna',
+      'Excursiones & Alquileres',
+      'Deportes y Aire Libre',
+      'Yoga y Bienestar',
+      'Arte y Cultura',
+      'Servicios personalizados',
+      'Celebraciones y Festividades',
+    ],
+    categoriesMore: 'Y mucho más.',
     whyTitle: '¿Por qué VAMO?',
     whyItems: [
       'Llega a residentes y viajeros en República Dominicana en la app móvil y web.',
@@ -452,6 +479,18 @@ const WORKER_LANDING_COPY: Record<WorkerLang, WorkerLandingCopy> = {
     headline: 'Faites-vous découvrir. Attirez plus de clients.',
     lead: 'Connectez votre entreprise aux résidents et voyageurs qui cherchent quoi faire en République dominicaine.',
     cta: 'Commencez votre premier mois gratuit',
+    categoriesTitle: 'Votre entreprise a sa place sur VAMO',
+    categories: [
+      'Restauration & boissons',
+      'Musique live & vie nocturne',
+      'Excursions & locations',
+      'Sport & plein air',
+      'Yoga & bien-être',
+      'Art & culture',
+      'Services personnalisés',
+      'Fêtes & festivités',
+    ],
+    categoriesMore: 'Et bien plus encore.',
     whyTitle: 'Pourquoi VAMO ?',
     whyItems: [
       'Touchez résidents et voyageurs en République dominicaine sur mobile et web.',
@@ -650,6 +689,7 @@ function buildCrawlableLandingShellHtml(lang: WorkerLang): string {
   const c = WORKER_LANDING_COPY[lang];
   const regHref = `/register?promo=Vamo_go&amp;offer=first_month_free&amp;lang=${lang}`;
   const loginHref = `/login?lang=${lang}`;
+  const categoriesHtml = c.categories.map((cat) => `<li>${escapeHtml(cat)}</li>`).join('');
   const whyHtml = c.whyItems.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
   const howHtml = c.howSteps.map((step) => `<li>${escapeHtml(step)}</li>`).join('');
   const plansHtml = c.plans
@@ -674,6 +714,11 @@ function buildCrawlableLandingShellHtml(lang: WorkerLang): string {
       <h1>${escapeHtml(c.headline)}</h1>
       <p>${escapeHtml(c.lead)}</p>
       <p><a href="${regHref}">${escapeHtml(c.cta)}</a></p>
+    </section>
+    <section>
+      <h2>${escapeHtml(c.categoriesTitle)}</h2>
+      <ul>${categoriesHtml}</ul>
+      <p>${escapeHtml(c.categoriesMore)}</p>
     </section>
     <section>
       <h2>${escapeHtml(c.whyTitle)}</h2>

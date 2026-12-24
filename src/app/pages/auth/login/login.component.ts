@@ -19,11 +19,12 @@ import {
 } from '../../../core/utils/promo-code.util';
 import { PortalSeoService } from '../../../core/services/portal-seo.service';
 import { MobileBusinessLandingComponent } from './mobile-business-landing.component';
+import { VamoBusinessCategoriesComponent } from './vamo-business-categories.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, LanguageSelectorComponent, MobileBusinessLandingComponent],
+  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, LanguageSelectorComponent, MobileBusinessLandingComponent, VamoBusinessCategoriesComponent],
   template: `
     <div
       class="login-page"
@@ -58,6 +59,9 @@ import { MobileBusinessLandingComponent } from './mobile-business-landing.compon
                 {{ 'PORTAL.LOGIN.HERO_SUBTITLE' | translate }}
               </p>
             </div>
+
+            <!-- Official VAMO Business Categories (4 columns on desktop, immediately after Hero) -->
+            <app-vamo-business-categories surface="dark"></app-vamo-business-categories>
 
             <div class="process-section">
               <h2 class="section-title">{{ 'PORTAL.LOGIN.HOW_TITLE' | translate }}</h2>

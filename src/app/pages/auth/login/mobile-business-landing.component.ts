@@ -15,6 +15,7 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { I18nService } from '../../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../../core/i18n/translate.pipe';
 import { LanguageSelectorComponent } from '../../../core/i18n/language-selector.component';
+import { VamoBusinessCategoriesComponent } from './vamo-business-categories.component';
 import {
   PublicSubscriptionPlanSummary,
   StripePlan,
@@ -38,7 +39,13 @@ import {
 @Component({
   selector: 'app-mobile-business-landing',
   standalone: true,
-  imports: [CommonModule, RouterModule, TranslatePipe, LanguageSelectorComponent],
+  imports: [
+    CommonModule,
+    RouterModule,
+    TranslatePipe,
+    LanguageSelectorComponent,
+    VamoBusinessCategoriesComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mbl-shell" data-testid="mobile-business-landing">
@@ -153,6 +160,9 @@ import {
           </div>
         </div>
       </section>
+
+      <!-- 2B. OFFICIAL VAMO BUSINESS CATEGORIES (Immediately after Hero, before Why VAMO) -->
+      <app-vamo-business-categories surface="light"></app-vamo-business-categories>
 
       <!-- 3. WHY VAMO? -->
       <section class="mbl-section mbl-section--light" id="why-vamo" aria-labelledby="mbl-why-heading">

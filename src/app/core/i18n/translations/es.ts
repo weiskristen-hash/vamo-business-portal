@@ -769,6 +769,8 @@ export const esTranslations: Record<string, any> = {
       "SCREEN_1_ALT": "App móvil de VAMO mostrando eventos activos y Lo más destacado en Las Terrenas",
       "SCREEN_2_CAPTION": "Perfil de Negocio",
       "SCREEN_2_ALT": "App móvil de VAMO mostrando el perfil público de un negocio local con mapa y contacto",
+      "CATEGORIES_SECTION_TITLE": "Tu negocio tiene su lugar en VAMO",
+      "CATEGORIES_SECTION_MORE": "Y mucho más.",
       "WHY_TITLE": "¿Por qué VAMO?",
       "WHY_SUB": "Diseñado para restaurantes, operadores de tours, locales y organizadores de eventos.",
       "WHY_1_TITLE": "Llega a residentes y viajeros",

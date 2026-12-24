@@ -769,6 +769,8 @@ export const enTranslations: Record<string, any> = {
       "SCREEN_1_ALT": "VAMO mobile app showing live events and What's Hot in Las Terrenas",
       "SCREEN_2_CAPTION": "Business Profile",
       "SCREEN_2_ALT": "VAMO mobile app showing a local business profile with map and contact options",
+      "CATEGORIES_SECTION_TITLE": "Your Business Belongs on VAMO",
+      "CATEGORIES_SECTION_MORE": "And so much more.",
       "WHY_TITLE": "Why VAMO?",
       "WHY_SUB": "Built for local venues, tour operators, restaurants, and event organizers.",
       "WHY_1_TITLE": "Reach locals and travelers",

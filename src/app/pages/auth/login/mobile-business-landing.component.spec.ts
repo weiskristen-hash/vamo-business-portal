@@ -144,6 +144,37 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
       expect(screens[0].getAttribute('src')).toContain('app-home-discovery-390.webp');
       expect(screens[1].getAttribute('src')).toContain('app-business-profile-390.webp');
 
+      // 2B. Official VAMO Business Categories (immediately after Hero, before Why VAMO)
+      const allSections = Array.from(el.querySelectorAll('.mbl-shell section')) as HTMLElement[];
+      const heroIdx = allSections.findIndex((s) => s.classList.contains('mbl-hero'));
+      const catIdx = allSections.findIndex((s) => s.id === 'business-categories');
+      const whyIdx = allSections.findIndex((s) => s.id === 'why-vamo');
+      expect(heroIdx).toBe(0);
+      expect(catIdx).toBe(1);
+      expect(whyIdx).toBe(2);
+
+      expect(el.querySelector('#mbl-categories-heading')?.textContent?.trim()).toBe(
+        'Your Business Belongs on VAMO',
+      );
+      const categoryCards = Array.from(
+        el.querySelectorAll('[data-testid="vamo-business-categories-grid"] .vbc-card'),
+      ) as HTMLElement[];
+      expect(categoryCards.length).toBe(8);
+      expect(categoryCards.map((c) => c.querySelector('.vbc-label')?.textContent?.trim())).toEqual([
+        'Food & Drink',
+        'Live Music & Nightlife',
+        'Excursions & Rentals',
+        'Sports & Outdoor',
+        'Yoga & Wellness',
+        'Arts & Culture',
+        'Personalized Services',
+        'Celebrations & Festivities',
+      ]);
+      expect(categoryCards.every((c) => Boolean(c.querySelector('.vbc-icon svg')))).toBe(true);
+      expect(
+        el.querySelector('[data-testid="vamo-business-categories-more"]')?.textContent?.trim(),
+      ).toBe('And so much more.');
+
       // 3. Why VAMO? (5 concise items)
       expect(el.querySelectorAll('.mbl-why-item').length).toBe(5);
       expect(el.querySelector('#why-vamo')?.textContent).toContain('Zero commission on customer sales');
@@ -207,6 +238,12 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
       expect(el.querySelector('#mbl-hero-heading')?.textContent?.trim()).toBe(
         'Haz que te descubran. Consigue más clientes.',
       );
+      expect(el.querySelector('#mbl-categories-heading')?.textContent?.trim()).toBe(
+        'Tu negocio tiene su lugar en VAMO',
+      );
+      expect(el.querySelector('[data-testid="vamo-business-categories-more"]')?.textContent?.trim()).toBe(
+        'Y mucho más.',
+      );
       expect(el.querySelector('[data-testid="mobile-hero-start-free-cta"]')?.textContent?.trim()).toBe(
         'Comienza tu primer mes gratis',
       );
@@ -215,6 +252,12 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
       fixture.detectChanges();
       expect(el.querySelector('#mbl-hero-heading')?.textContent?.trim()).toBe(
         'Faites-vous découvrir. Attirez plus de clients.',
+      );
+      expect(el.querySelector('#mbl-categories-heading')?.textContent?.trim()).toBe(
+        'Votre entreprise a sa place sur VAMO',
+      );
+      expect(el.querySelector('[data-testid="vamo-business-categories-more"]')?.textContent?.trim()).toBe(
+        'Et bien plus encore.',
       );
       expect(el.querySelector('[data-testid="mobile-hero-start-free-cta"]')?.textContent?.trim()).toBe(
         'Commencez votre premier mois gratuit',
@@ -523,6 +566,9 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
       expect(enRes.status).toBe(200);
       expect(enRes.headers.get('X-Robots-Tag')).toBe('index, follow');
       expect(enHtml).toContain('<h1>Get discovered. Get more customers.</h1>');
+      expect(enHtml).toContain('<h2>Your Business Belongs on VAMO</h2>');
+      expect(enHtml).toContain('<li>Celebrations &amp; Festivities</li>');
+      expect(enHtml).toContain('<p>And so much more.</p>');
       expect(enHtml).toContain('Starter — $29/month');
       expect(enHtml).toContain('Basic — $59/month');
       expect(enHtml).toContain('Advanced — $99/month');
@@ -533,12 +579,14 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
       const esHtml = await esRes.text();
       expect(esHtml).toContain('<html lang="es">');
       expect(esHtml).toContain('<h1>Haz que te descubran. Consigue más clientes.</h1>');
+      expect(esHtml).toContain('<h2>Tu negocio tiene su lugar en VAMO</h2>');
       expect(esHtml).toContain('<link rel="canonical" href="https://business.vamo-app.com/?lang=es">');
 
       const frRes = await handlePortalRequest(new Request('https://business.vamo-app.com/?lang=fr'), mockEnv);
       const frHtml = await frRes.text();
       expect(frHtml).toContain('<html lang="fr">');
       expect(frHtml).toContain('<h1>Faites-vous découvrir. Attirez plus de clients.</h1>');
+      expect(frHtml).toContain('<h2>Votre entreprise a sa place sur VAMO</h2>');
       expect(frHtml).toContain('<link rel="canonical" href="https://business.vamo-app.com/?lang=fr">');
     });
 
