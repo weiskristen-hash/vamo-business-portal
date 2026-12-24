@@ -118,9 +118,12 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
     it('renders all 7 required sections in exact order with real app screenshots and approved copy', () => {
       const el = fixture.nativeElement as HTMLElement;
 
-      // 1. Header
-      expect(el.querySelector('.mbl-header .mbl-logo')?.getAttribute('src')).toBe('/assets/vamo-logo.png');
-      expect(el.querySelector('app-language-selector')).toBeTruthy();
+      // 1. Header (Aligned 1:1 with VAMO Unified Website Header — official logo, no duplicate text lockup)
+      expect(el.querySelector('.mbl-header .mbl-logo')?.getAttribute('src')).toBe('/assets/brand/logo.png');
+      expect(el.querySelector('.mbl-header .mbl-logo')?.getAttribute('srcset')).toContain('/assets/brand/logo-320.webp');
+      expect(el.querySelector('.mbl-header .mbl-brand-name')).toBeNull();
+      expect(el.querySelector('.mbl-header .mbl-brand-tag')).toBeNull();
+      expect(el.querySelector('app-language-selector .lang-selector--vamo-web')).toBeTruthy();
       expect(el.querySelector('[data-testid="mobile-header-login-btn"]')?.textContent?.trim()).toBe('Log in');
 
       // 2. Hero
@@ -169,13 +172,30 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
       expect(faqs[3].textContent).toContain('Does VAMO charge commissions?');
       expect(faqs[6].textContent).toContain('How do I get started?');
 
-      // 7. Final CTA
+      // 7. Final CTA & Unified VAMO Light Footer
       expect(el.querySelector('#mbl-final-heading')?.textContent?.trim()).toBe(
         'Ready to get your business discovered?',
       );
       expect(el.querySelector('[data-testid="mobile-final-create-account-cta"]')?.textContent?.trim()).toBe(
         'Create Your Business Account',
       );
+      const unifiedFooter = el.querySelector('[data-testid="mobile-unified-footer"]') as HTMLElement;
+      expect(unifiedFooter).toBeTruthy();
+      expect(el.querySelector('#mbl-final-cta [data-testid="mobile-unified-footer"]')).toBeNull();
+      expect(unifiedFooter.querySelector('.mbl-footer-logo')?.getAttribute('src')).toBe('/assets/brand/logo.png');
+      expect(unifiedFooter.querySelector('a[href="https://www.instagram.com/vamo.dr/"]')).toBeTruthy();
+      expect(unifiedFooter.querySelector('a[href="https://www.facebook.com/profile.php?id=61583162084174"]')).toBeTruthy();
+    });
+
+    it('enforces VAMO website typography & modular design tokens without Anton or Montserrat overrides', () => {
+      const el = fixture.nativeElement as HTMLElement;
+      const styleTexts = Array.from(document.querySelectorAll('style'))
+        .map((s) => s.textContent || '')
+        .join('\n');
+      expect(styleTexts).not.toContain("'Anton'");
+      expect(styleTexts).toContain('var(--vamo-web-font-display)');
+      expect(styleTexts).toContain('var(--vamo-web-radius-pill)');
+      expect(el.querySelector('.mbl-hero-title')).toBeTruthy();
     });
 
     it('switches cleanly across EN, ES, and FR', () => {

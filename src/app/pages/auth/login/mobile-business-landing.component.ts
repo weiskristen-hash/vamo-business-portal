@@ -42,29 +42,28 @@ import {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mbl-shell" data-testid="mobile-business-landing">
-      <!-- 1. HEADER -->
+      <!-- 1. HEADER (Aligned 1:1 with VAMO Unified Website Header) -->
       <header class="mbl-header">
         <a
           routerLink="/"
           queryParamsHandling="preserve"
           class="mbl-brand"
-          aria-label="VAMO Business"
+          aria-label="VAMO"
         >
           <img
-            src="/assets/vamo-logo.png"
+            src="/assets/brand/logo.png"
+            srcset="/assets/brand/logo-160.webp 160w, /assets/brand/logo-320.webp 320w"
+            sizes="72px"
             alt="VAMO"
             class="mbl-logo"
-            width="32"
-            height="32"
+            width="72"
+            height="72"
+            fetchpriority="high"
+            decoding="async"
           />
-          <div class="mbl-brand-copy">
-            <span class="mbl-brand-name">VAMO</span>
-            <span class="mbl-brand-tag">{{ 'PORTAL.BRAND.TAG' | translate }}</span>
-          </div>
         </a>
 
         <div class="mbl-header-actions">
-          <app-language-selector theme="dark"></app-language-selector>
           <a
             routerLink="/login"
             queryParamsHandling="preserve"
@@ -74,6 +73,7 @@ import {
           >
             {{ 'PORTAL.MOBILE_LANDING.HEADER_LOGIN' | translate }}
           </a>
+          <app-language-selector theme="vamo-web"></app-language-selector>
         </div>
       </header>
 
@@ -206,7 +206,7 @@ import {
             </li>
 
             <li class="mbl-why-item">
-              <span class="mbl-why-icon mbl-why-icon--cyan" aria-hidden="true">
+              <span class="mbl-why-icon mbl-why-icon--teal" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="20 6 9 17 4 12"></polyline>
                 </svg>
@@ -365,7 +365,7 @@ import {
         </div>
       </section>
 
-      <!-- 7. FINAL CTA & COMPACT FOOTER -->
+      <!-- 7. FINAL CTA -->
       <section #finalCtaAnchor class="mbl-final" id="mbl-final-cta" aria-labelledby="mbl-final-heading">
         <div class="mbl-container">
           <h2 id="mbl-final-heading" class="mbl-final-title">
@@ -382,26 +382,85 @@ import {
           >
             {{ 'PORTAL.MOBILE_LANDING.FINAL_CTA' | translate }}
           </button>
+        </div>
+      </section>
 
-          <footer class="mbl-footer">
-            <span>© {{ currentYear }} VAMO</span>
-            <nav class="mbl-footer-links" aria-label="Legal and support">
+      <!-- UNIFIED VAMO WEBSITE FOOTER (Matches vamo-app.com/home2/ & vamo-app.com/business/) -->
+      <footer class="mbl-footer" data-testid="mobile-unified-footer">
+        <div class="mbl-container mbl-footer-inner">
+          <div class="mbl-footer-top">
+            <a href="https://vamo-app.com" target="_blank" rel="noopener noreferrer" class="mbl-footer-brand" aria-label="VAMO">
+              <img
+                src="/assets/brand/logo.png"
+                srcset="/assets/brand/logo-160.webp 160w, /assets/brand/logo-320.webp 320w"
+                sizes="56px"
+                width="56"
+                height="56"
+                alt="VAMO"
+                class="mbl-footer-logo"
+                loading="lazy"
+                decoding="async"
+              />
+              <span class="mbl-footer-tagline">{{ 'PORTAL.MOBILE_LANDING.FOOTER_TAGLINE' | translate }}</span>
+            </a>
+
+            <nav class="mbl-footer-primary-nav" aria-label="VAMO navigation">
               <a href="https://vamo-app.com" target="_blank" rel="noopener noreferrer">
                 {{ 'PORTAL.MOBILE_LANDING.FOOTER_CONSUMER_LINK' | translate }}
               </a>
+              <a href="https://vamo-app.com/business/" target="_blank" rel="noopener noreferrer">
+                {{ 'PORTAL.MOBILE_LANDING.FOOTER_BUSINESS_LINK' | translate }}
+              </a>
+              <a href="https://vamo-app.com/support" target="_blank" rel="noopener noreferrer">
+                {{ 'PORTAL.MOBILE_LANDING.FOOTER_SUPPORT' | translate }}
+              </a>
+            </nav>
+          </div>
+
+          <div class="mbl-footer-bottom">
+            <nav class="mbl-footer-social" aria-label="VAMO social media">
+              <span class="mbl-footer-social-label">{{ 'PORTAL.MOBILE_LANDING.FOOTER_FOLLOW' | translate }}</span>
+              <a
+                class="mbl-footer-social-link"
+                href="https://www.instagram.com/vamo.dr/"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="VAMO on Instagram"
+                title="Instagram"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="2" width="20" height="20" rx="6"></rect>
+                  <circle cx="12" cy="12" r="4.2"></circle>
+                  <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"></circle>
+                </svg>
+              </a>
+              <a
+                class="mbl-footer-social-link"
+                href="https://www.facebook.com/profile.php?id=61583162084174"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="VAMO on Facebook"
+                title="Facebook"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M22 12a10 10 0 1 0-11.56 9.88v-6.99H7.9V12h2.54V9.8c0-2.51 1.49-3.9 3.78-3.9 1.1 0 2.25.2 2.25.2v2.47H15.2c-1.25 0-1.64.78-1.64 1.58V12h2.79l-.45 2.89h-2.34v6.99A10 10 0 0 0 22 12Z"></path>
+                </svg>
+              </a>
+            </nav>
+
+            <div class="mbl-footer-legal">
               <a href="https://vamo-app.com/terms" target="_blank" rel="noopener noreferrer">
                 {{ 'PORTAL.MOBILE_LANDING.FOOTER_TERMS' | translate }}
               </a>
               <a href="https://vamo-app.com/privacy" target="_blank" rel="noopener noreferrer">
                 {{ 'PORTAL.MOBILE_LANDING.FOOTER_PRIVACY' | translate }}
               </a>
-              <a href="https://vamo-app.com/support" target="_blank" rel="noopener noreferrer">
-                {{ 'PORTAL.MOBILE_LANDING.FOOTER_SUPPORT' | translate }}
-              </a>
-            </nav>
-          </footer>
+            </div>
+
+            <p class="mbl-copyright">© {{ currentYear }} VAMO • Islavibe, LLC.</p>
+          </div>
         </div>
-      </section>
+      </footer>
 
       <!-- SCROLL-AWARE COMPACT STICKY REGISTRATION BAR (hidden whenever Hero, Pricing CTA, or Final CTA is visible) -->
       <div
@@ -429,9 +488,11 @@ import {
 
     .mbl-shell {
       width: 100%;
-      background: #f8fafc;
-      color: #0f172a;
-      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--vamo-web-surface);
+      color: var(--vamo-web-ink);
+      font-family: var(--vamo-web-font-sans);
+      font-size: 16px;
+      line-height: 1.55;
       overflow-x: clip;
     }
 
@@ -439,61 +500,43 @@ import {
       width: 100%;
       max-width: 560px;
       margin: 0 auto;
-      padding: 0 16px;
+      padding: 0 18px;
       box-sizing: border-box;
     }
 
-    /* ── 1. Header ──────────────────────────────────────────────── */
+    /* ── 1. Header (1:1 with VAMO Unified Website Header) ──────── */
     .mbl-header {
       position: sticky;
       top: 0;
       z-index: 40;
+      min-height: 66px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 10px 14px;
-      background: rgba(9, 13, 22, 0.96);
-      backdrop-filter: blur(10px);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      padding: 8px 14px;
+      background: var(--vamo-web-header-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       box-sizing: border-box;
     }
 
     .mbl-brand {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
       text-decoration: none;
-      min-width: 0;
       flex-shrink: 0;
     }
 
     .mbl-logo {
-      height: 30px;
-      width: auto;
       display: block;
+      width: 72px;
+      height: 72px;
+      margin: -11px -8px;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.42));
       flex-shrink: 0;
-    }
-
-    .mbl-brand-copy {
-      display: flex;
-      flex-direction: column;
-      line-height: 1.05;
-    }
-
-    .mbl-brand-name {
-      font-size: 1.08rem;
-      font-weight: 900;
-      letter-spacing: -0.02em;
-      color: #ffffff;
-    }
-
-    .mbl-brand-tag {
-      font-size: 0.52rem;
-      font-weight: 700;
-      letter-spacing: 0.11em;
-      color: #F93CAD;
-      white-space: nowrap;
     }
 
     .mbl-header-actions {
@@ -508,63 +551,74 @@ import {
       align-items: center;
       justify-content: center;
       height: 32px;
-      padding: 0 11px;
-      border-radius: 9999px;
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      background: rgba(255, 255, 255, 0.08);
-      color: #ffffff;
-      font-size: 0.78rem;
+      padding: 0 12px;
+      border-radius: var(--vamo-web-radius-pill);
+      border: 1px solid var(--vamo-web-border);
+      background: rgba(255, 255, 255, 0.94);
+      color: var(--vamo-web-ink);
+      font-family: var(--vamo-web-font-sans);
+      font-size: 12px;
       font-weight: 700;
       text-decoration: none;
       white-space: nowrap;
-      transition: background 0.15s ease, border-color 0.15s ease;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
     }
 
-    .mbl-login-btn:hover {
-      background: rgba(255, 255, 255, 0.16);
-      border-color: rgba(255, 255, 255, 0.45);
+    .mbl-login-btn:hover,
+    .mbl-login-btn:focus-visible {
+      border-color: var(--vamo-web-pink-border);
+      background: var(--vamo-web-surface);
+      color: var(--vamo-web-pink);
     }
 
-    /* ── 2. Hero ────────────────────────────────────────────────── */
+    /* ── 2. Hero (Matches vamo-app.com/business/ Hero Visuals) ─── */
     .mbl-hero {
-      background: #090d16;
+      background: var(--vamo-web-hero-bg);
       color: #ffffff;
-      padding: 20px 0 26px;
+      padding: 20px 0 30px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
 
     .mbl-eyebrow {
       display: inline-block;
-      font-size: 0.66rem;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      color: #0AB2DC;
-      margin-bottom: 8px;
+      padding: 5px 13px;
+      border-radius: var(--vamo-web-radius-pill);
+      background: var(--vamo-web-pink-eyebrow-bg);
+      border: 1px solid var(--vamo-web-pink-eyebrow-border);
+      color: var(--vamo-web-pink-eyebrow-text);
+      font-family: var(--vamo-web-font-sans);
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      line-height: 1.4;
+      margin-bottom: 14px;
       text-transform: uppercase;
     }
 
     .mbl-hero-title {
-      font-family: 'Anton', 'Inter', system-ui, sans-serif;
-      font-size: clamp(1.9rem, 7.8vw, 2.45rem);
-      font-weight: 400;
+      font-family: var(--vamo-web-font-display);
+      font-size: clamp(28px, 7.6vw, 35px);
+      font-weight: var(--vamo-web-weight-display);
       line-height: 1.08;
-      letter-spacing: 0.01em;
+      letter-spacing: var(--vamo-web-tracking-h1);
       color: #ffffff;
-      margin: 0 0 10px;
+      margin: 0 0 12px;
     }
 
     .mbl-hero-desc {
-      font-size: 0.94rem;
-      line-height: 1.48;
-      color: rgba(255, 255, 255, 0.84);
-      margin: 0 0 16px;
+      font-family: var(--vamo-web-font-sans);
+      font-size: 15.5px;
+      line-height: 1.52;
+      color: rgba(248, 250, 252, 0.9);
+      margin: 0 0 18px;
     }
 
     .mbl-hero-actions {
       display: flex;
       flex-direction: column;
       align-items: stretch;
-      margin-bottom: 20px;
+      margin-bottom: 22px;
     }
 
     .mbl-primary-cta {
@@ -572,32 +626,35 @@ import {
       align-items: center;
       justify-content: center;
       width: 100%;
-      min-height: 48px;
-      padding: 12px 18px;
+      min-height: 50px;
+      padding: 13px 24px;
       border: none;
-      border-radius: 12px;
-      background: #FE397F;
+      border-radius: var(--vamo-web-radius-pill);
+      background: var(--vamo-web-pink);
       color: #ffffff;
-      font-family: 'Montserrat', 'Inter', sans-serif;
-      font-size: 0.95rem;
-      font-weight: 700;
-      letter-spacing: -0.01em;
+      font-family: var(--vamo-web-font-sans);
+      font-size: 15.5px;
+      font-weight: var(--vamo-web-weight-cta);
+      letter-spacing: normal;
+      line-height: 1.2;
       cursor: pointer;
       text-align: center;
-      box-shadow: 0 4px 14px rgba(254, 57, 127, 0.28);
-      transition: background 0.15s ease, transform 0.15s ease;
+      box-shadow: var(--vamo-web-shadow-cta);
+      transition: background-color 0.16s ease, transform 0.16s ease;
     }
 
-    .mbl-primary-cta:hover {
-      background: #e62e70;
+    .mbl-primary-cta:hover,
+    .mbl-primary-cta:focus-visible {
+      background: var(--vamo-web-pink-hover);
+      transform: translateY(-1px);
     }
 
     .mbl-offer-micro {
-      font-size: 0.75rem;
-      color: rgba(255, 255, 255, 0.72);
+      font-size: 12.5px;
+      color: rgba(248, 250, 252, 0.76);
       text-align: center;
-      margin: 8px 0 10px;
-      line-height: 1.35;
+      margin: 9px 0 10px;
+      line-height: 1.38;
     }
 
     .mbl-partner-row {
@@ -605,22 +662,22 @@ import {
       align-items: center;
       justify-content: center;
       gap: 6px;
-      font-size: 0.84rem;
-      color: rgba(255, 255, 255, 0.8);
+      font-size: 13.5px;
+      color: rgba(248, 250, 252, 0.84);
     }
 
     .mbl-partner-link {
-      color: #ff6ca8;
+      color: #ff80b0;
       font-weight: 700;
       text-decoration: underline;
       text-underline-offset: 3px;
     }
 
-    /* Real App Screenshots Pair */
+    /* Real App Screenshots Pair (Aligned with .biz-phone-mockup) */
     .mbl-screens-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 12px;
       align-items: start;
     }
 
@@ -629,64 +686,66 @@ import {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
     }
 
     .mbl-phone-frame {
       width: 100%;
-      aspect-ratio: 9 / 15.2;
-      border-radius: 16px;
-      overflow: hidden;
-      border: 1.5px solid rgba(255, 255, 255, 0.18);
-      background: #111827;
-      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
+      aspect-ratio: 9 / 15.4;
+      padding: 5px;
+      border-radius: var(--vamo-web-radius-phone);
+      background: var(--vamo-web-phone-bezel);
+      border: 1.5px solid rgba(255, 255, 255, 0.24);
+      box-shadow: var(--vamo-web-shadow-phone);
+      box-sizing: border-box;
     }
 
     .mbl-phone-frame img {
       width: 100%;
       height: 100%;
+      border-radius: var(--vamo-web-radius-phone-screen);
       object-fit: cover;
       object-position: top center;
       display: block;
     }
 
     .mbl-phone-caption {
-      font-size: 0.74rem;
+      font-size: 12px;
       font-weight: 600;
-      color: rgba(255, 255, 255, 0.78);
+      color: rgba(248, 250, 252, 0.82);
       letter-spacing: 0.01em;
     }
 
     /* ── Shared Section Styles ──────────────────────────────────── */
     .mbl-section {
-      padding: 28px 0;
+      padding: 32px 0;
     }
 
     .mbl-section--light {
-      background: #ffffff;
-      border-bottom: 1px solid #e2e8f0;
+      background: var(--vamo-web-surface);
+      border-bottom: 1px solid var(--vamo-web-border);
     }
 
     .mbl-section--subtle {
-      background: #f8fafc;
-      border-bottom: 1px solid #e2e8f0;
+      background: var(--vamo-web-sand);
+      border-bottom: 1px solid var(--vamo-web-border);
     }
 
     .mbl-section-title {
-      font-family: 'Anton', 'Inter', system-ui, sans-serif;
-      font-size: 1.55rem;
-      font-weight: 400;
-      letter-spacing: 0.01em;
+      font-family: var(--vamo-web-font-display);
+      font-size: 25px;
+      font-weight: var(--vamo-web-weight-heading);
+      letter-spacing: var(--vamo-web-tracking-h2);
       line-height: 1.15;
-      color: #0f172a;
+      color: var(--vamo-web-ink);
       margin: 0 0 6px;
     }
 
     .mbl-section-sub {
-      font-size: 0.88rem;
-      line-height: 1.45;
-      color: #475569;
-      margin: 0 0 16px;
+      font-size: 14.5px;
+      line-height: 1.5;
+      color: var(--vamo-web-muted);
+      margin: 0 0 18px;
     }
 
     /* ── 3. Why VAMO? ───────────────────────────────────────────── */
@@ -696,25 +755,26 @@ import {
       padding: 0;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 11px;
     }
 
     .mbl-why-item {
       display: flex;
       align-items: flex-start;
       gap: 12px;
-      padding: 12px;
-      border-radius: 12px;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
+      padding: 14px;
+      border-radius: var(--vamo-web-radius-card);
+      background: var(--vamo-web-surface);
+      border: 1px solid var(--vamo-web-border);
+      box-shadow: var(--vamo-web-shadow-sm);
     }
 
     .mbl-why-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      background: rgba(254, 57, 127, 0.1);
-      color: #e11d74;
+      width: 36px;
+      height: 36px;
+      border-radius: var(--vamo-web-radius-sm);
+      background: var(--vamo-web-pink-soft);
+      color: var(--vamo-web-pink);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -722,88 +782,94 @@ import {
       margin-top: 1px;
     }
 
-    .mbl-why-icon--cyan {
-      background: rgba(10, 178, 220, 0.12);
-      color: #0284c7;
+    .mbl-why-icon--teal {
+      background: var(--vamo-web-teal-soft);
+      color: var(--vamo-web-teal);
     }
 
     .mbl-why-text {
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 3px;
       min-width: 0;
     }
 
     .mbl-why-text strong {
-      font-size: 0.9rem;
+      font-size: 15px;
       font-weight: 700;
-      color: #0f172a;
+      letter-spacing: var(--vamo-web-tracking-h3);
+      color: var(--vamo-web-ink);
       line-height: 1.3;
     }
 
     .mbl-why-text span {
-      font-size: 0.82rem;
-      color: #475569;
-      line-height: 1.42;
+      font-size: 13.5px;
+      color: var(--vamo-web-muted);
+      line-height: 1.45;
     }
 
     /* ── 4. How It Works ────────────────────────────────────────── */
     .mbl-steps-list {
       list-style: none;
-      margin: 14px 0 0;
+      margin: 16px 0 0;
       padding: 0;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 11px;
     }
 
     .mbl-step-card {
       display: flex;
       align-items: flex-start;
-      gap: 12px;
-      padding: 14px;
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
+      gap: 13px;
+      padding: 15px;
+      background: var(--vamo-web-surface);
+      border: 1px solid var(--vamo-web-border);
+      border-radius: var(--vamo-web-radius-card);
+      box-shadow: var(--vamo-web-shadow-sm);
     }
 
     .mbl-step-num {
-      width: 28px;
-      height: 28px;
+      width: 30px;
+      height: 30px;
       border-radius: 50%;
-      background: #090d16;
+      background: var(--vamo-web-pink);
       color: #ffffff;
-      font-size: 0.84rem;
+      font-size: 14px;
       font-weight: 800;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
       margin-top: 1px;
+      box-shadow: 0 4px 10px rgba(254, 57, 127, 0.25);
     }
 
     .mbl-step-body h3 {
-      font-size: 0.94rem;
+      font-family: var(--vamo-web-font-sans);
+      font-size: 15.5px;
       font-weight: 700;
-      color: #0f172a;
+      letter-spacing: var(--vamo-web-tracking-h3);
+      color: var(--vamo-web-ink);
       margin: 0 0 3px;
       line-height: 1.3;
     }
 
     .mbl-step-body p {
-      font-size: 0.82rem;
-      color: #475569;
+      font-size: 13.5px;
+      color: var(--vamo-web-muted);
       margin: 0;
-      line-height: 1.42;
+      line-height: 1.45;
     }
 
     /* ── 5. Pricing ─────────────────────────────────────────────── */
     .mbl-promo-banner {
-      padding: 12px 14px;
-      border-radius: 12px;
-      background: #090d16;
+      padding: 14px 15px;
+      border-radius: var(--vamo-web-radius-card);
+      background: var(--vamo-web-hero-bg);
       color: #ffffff;
       margin-bottom: 12px;
+      box-shadow: var(--vamo-web-shadow-sm);
     }
 
     .mbl-promo-top {
@@ -816,77 +882,81 @@ import {
 
     .mbl-promo-pill {
       display: inline-block;
-      padding: 3px 8px;
-      border-radius: 6px;
-      background: rgba(254, 57, 127, 0.2);
-      color: #ff7ab0;
-      font-size: 0.68rem;
+      padding: 3px 10px;
+      border-radius: var(--vamo-web-radius-pill);
+      background: var(--vamo-web-pink-eyebrow-bg);
+      border: 1px solid var(--vamo-web-pink-eyebrow-border);
+      color: var(--vamo-web-pink-eyebrow-text);
+      font-size: 11px;
       font-weight: 800;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
     }
 
     .mbl-promo-code {
-      padding: 2px 8px;
-      border-radius: 6px;
-      border: 1px dashed #ff7ab0;
-      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 9px;
+      border-radius: 7px;
+      border: 1px dashed #ff80b0;
+      background: rgba(255, 255, 255, 0.07);
       color: #ffffff;
-      font-size: 0.82rem;
+      font-size: 13px;
       font-weight: 700;
     }
 
     .mbl-promo-copy {
-      font-size: 0.8rem;
-      line-height: 1.42;
-      color: rgba(255, 255, 255, 0.86);
+      font-size: 13px;
+      line-height: 1.45;
+      color: rgba(248, 250, 252, 0.88);
       margin: 0;
     }
 
     .mbl-shared-benefits {
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: #f1f5f9;
-      border: 1px solid #e2e8f0;
-      margin-bottom: 12px;
+      padding: 11px 14px;
+      border-radius: var(--vamo-web-radius-md);
+      background: var(--vamo-web-sand);
+      border: 1px solid var(--vamo-web-border);
+      margin-bottom: 14px;
     }
 
     .mbl-shared-benefits strong {
       display: block;
-      font-size: 0.78rem;
+      font-size: 12.5px;
       font-weight: 700;
-      color: #0f172a;
+      color: var(--vamo-web-ink);
       margin-bottom: 3px;
     }
 
     .mbl-shared-benefits p {
-      font-size: 0.77rem;
-      line-height: 1.45;
-      color: #475569;
+      font-size: 12.5px;
+      line-height: 1.48;
+      color: var(--vamo-web-muted);
       margin: 0;
     }
 
     .mbl-plans-stack {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 11px;
     }
 
     .mbl-plan-card {
       width: 100%;
       text-align: left;
-      padding: 14px;
-      border-radius: 12px;
-      border: 1.5px solid #cbd5e1;
-      background: #ffffff;
+      padding: 15px 16px;
+      border-radius: var(--vamo-web-radius-card);
+      border: 1px solid var(--vamo-web-border-strong);
+      background: var(--vamo-web-surface);
+      box-shadow: var(--vamo-web-shadow-sm);
       cursor: pointer;
-      font-family: inherit;
-      transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+      font-family: var(--vamo-web-font-sans);
+      transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
     }
 
     .mbl-plan-card--selected {
-      border-color: #FE397F;
-      background: #fff8fb;
-      box-shadow: 0 0 0 2px rgba(254, 57, 127, 0.14);
+      border: 2px solid var(--vamo-web-pink);
+      border-radius: var(--vamo-web-radius-card-lg);
+      padding: 14px 15px;
+      background: linear-gradient(180deg, #fff9fc 0%, #ffffff 42%);
+      box-shadow: var(--vamo-web-shadow-selected);
     }
 
     .mbl-plan-top {
@@ -905,10 +975,10 @@ import {
     }
 
     .mbl-radio-dot {
-      width: 16px;
-      height: 16px;
+      width: 17px;
+      height: 17px;
       border-radius: 50%;
-      border: 2px solid #94a3b8;
+      border: 2px solid var(--vamo-web-dim);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -917,24 +987,25 @@ import {
     }
 
     .mbl-plan-card--selected .mbl-radio-dot {
-      border-color: #FE397F;
-      background: radial-gradient(circle, #FE397F 48%, transparent 52%);
+      border-color: var(--vamo-web-pink);
+      background: radial-gradient(circle, var(--vamo-web-pink) 48%, transparent 52%);
     }
 
     .mbl-plan-name {
-      font-size: 1rem;
+      font-size: 16.5px;
       font-weight: 800;
-      color: #0f172a;
+      letter-spacing: var(--vamo-web-tracking-h3);
+      color: var(--vamo-web-ink);
     }
 
     .mbl-popular-tag {
-      padding: 2px 7px;
-      border-radius: 9999px;
-      background: #FE397F;
+      padding: 2px 9px;
+      border-radius: var(--vamo-web-radius-pill);
+      background: var(--vamo-web-pink);
       color: #ffffff;
-      font-size: 0.62rem;
+      font-size: 10px;
       font-weight: 800;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
     }
 
     .mbl-plan-price {
@@ -945,50 +1016,51 @@ import {
     }
 
     .mbl-price-amount {
-      font-size: 1.3rem;
+      font-size: 21px;
       font-weight: 800;
-      color: #0f172a;
+      letter-spacing: -0.02em;
+      color: var(--vamo-web-ink);
     }
 
     .mbl-price-unit {
-      font-size: 0.78rem;
+      font-size: 12.5px;
       font-weight: 600;
-      color: #64748b;
+      color: var(--vamo-web-subtle);
     }
 
     .mbl-plan-quota {
-      font-size: 0.82rem;
+      font-size: 13.5px;
       font-weight: 700;
       color: #be185d;
       margin-bottom: 4px;
-      line-height: 1.35;
+      line-height: 1.38;
     }
 
     .mbl-plan-diff {
-      color: #0369a1;
+      color: var(--vamo-web-teal);
       font-weight: 600;
     }
 
     .mbl-plan-ideal {
-      font-size: 0.8rem;
-      line-height: 1.42;
-      color: #475569;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--vamo-web-muted);
       margin: 0;
     }
 
     .mbl-pricing-cta-wrap {
-      margin-top: 14px;
+      margin-top: 16px;
     }
 
     .mbl-renewal-note {
-      font-size: 0.75rem;
-      color: #64748b;
+      font-size: 12px;
+      color: var(--vamo-web-subtle);
       text-align: center;
-      margin: 8px 0 0;
-      line-height: 1.38;
+      margin: 9px 0 0;
+      line-height: 1.4;
     }
 
-    /* ── 6. FAQ ─────────────────────────────────────────────────── */
+    /* ── 6. FAQ (Aligned with vamo-app.com/business/ 14px FAQ Cards) */
     #faq.mbl-section {
       padding: 40px 0 46px;
     }
@@ -1001,9 +1073,10 @@ import {
     }
 
     .mbl-faq-item {
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 11px;
+      background: var(--vamo-web-surface);
+      border: 1px solid var(--vamo-web-border);
+      border-radius: var(--vamo-web-radius-md);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
       overflow: hidden;
     }
 
@@ -1013,10 +1086,10 @@ import {
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 13px 14px;
-      font-size: 0.89rem;
+      padding: 15px 16px;
+      font-size: 14.5px;
       font-weight: 700;
-      color: #0f172a;
+      color: var(--vamo-web-ink);
       cursor: pointer;
       user-select: none;
     }
@@ -1028,8 +1101,8 @@ import {
     .mbl-faq-chevron {
       width: 8px;
       height: 8px;
-      border-right: 2px solid #64748b;
-      border-bottom: 2px solid #64748b;
+      border-right: 2px solid var(--vamo-web-subtle);
+      border-bottom: 2px solid var(--vamo-web-subtle);
       transform: rotate(45deg);
       transition: transform 0.15s ease;
       flex-shrink: 0;
@@ -1038,76 +1111,185 @@ import {
 
     .mbl-faq-item[open] .mbl-faq-chevron {
       transform: rotate(-135deg);
+      border-color: var(--vamo-web-pink);
     }
 
     .mbl-faq-a {
-      padding: 0 14px 13px;
-      border-top: 1px solid #f1f5f9;
+      padding: 0 16px 15px;
+      border-top: 1px solid var(--vamo-web-tile);
     }
 
     .mbl-faq-a p {
-      font-size: 0.83rem;
-      line-height: 1.5;
-      color: #475569;
-      margin: 10px 0 0;
+      font-size: 13.5px;
+      line-height: 1.52;
+      color: var(--vamo-web-muted);
+      margin: 11px 0 0;
     }
 
-    /* ── 7. Final CTA & Footer ──────────────────────────────────── */
+    /* ── 7. Final CTA Band ──────────────────────────────────────── */
     .mbl-final {
-      background: #090d16;
+      background: var(--vamo-web-final-bg);
       color: #ffffff;
-      padding: 44px 0 28px;
+      padding: 40px 0 38px;
     }
 
     .mbl-final-title {
-      font-family: 'Anton', 'Inter', system-ui, sans-serif;
-      font-size: 1.6rem;
-      font-weight: 400;
+      font-family: var(--vamo-web-font-display);
+      font-size: 25px;
+      font-weight: var(--vamo-web-weight-heading);
       line-height: 1.15;
-      letter-spacing: 0.01em;
+      letter-spacing: var(--vamo-web-tracking-h2);
       color: #ffffff;
       margin: 0 0 8px;
       text-align: center;
     }
 
     .mbl-final-sub {
-      font-size: 0.85rem;
-      color: rgba(255, 255, 255, 0.78);
+      font-size: 14px;
+      color: rgba(248, 250, 252, 0.82);
       text-align: center;
-      margin: 0 0 16px;
-      line-height: 1.45;
+      margin: 0 0 18px;
+      line-height: 1.48;
     }
 
+    /* ── 8. Unified VAMO Website Light Footer (unified-shell.css) ─ */
     .mbl-footer {
-      margin-top: 22px;
-      padding-top: 16px;
-      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      background: var(--vamo-web-surface);
+      border-top: 1px solid var(--vamo-web-border);
+      padding: 22px 0 calc(24px + env(safe-area-inset-bottom, 0px));
+      color: var(--vamo-web-subtle);
+    }
+
+    .mbl-footer-inner {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.76rem;
-      color: #94a3b8;
+      gap: 14px;
     }
 
-    .mbl-footer-links {
+    .mbl-footer-top {
       display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
+      flex-direction: column;
+      align-items: flex-start;
       gap: 12px;
     }
 
-    .mbl-footer-links a {
-      color: #cbd5e1;
+    .mbl-footer-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--vamo-web-ink);
+    }
+
+    .mbl-footer-logo {
+      width: 56px;
+      height: 56px;
+      margin: -8px -6px;
+      object-fit: contain;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .mbl-footer-tagline {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--vamo-web-ink-soft);
+    }
+
+    .mbl-footer-primary-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+    }
+
+    .mbl-footer-primary-nav a {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--vamo-web-ink-soft);
+      text-decoration: none;
+      transition: color 0.15s ease;
+    }
+
+    .mbl-footer-primary-nav a:hover,
+    .mbl-footer-primary-nav a:focus-visible {
+      color: var(--vamo-web-pink);
+    }
+
+    .mbl-footer-bottom {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+      padding-top: 12px;
+      border-top: 1px solid var(--vamo-web-tile);
+    }
+
+    .mbl-footer-social {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .mbl-footer-social-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--vamo-web-subtle);
+      margin-right: 2px;
+    }
+
+    .mbl-footer-social-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--vamo-web-sand);
+      border: 1px solid var(--vamo-web-border);
+      color: var(--vamo-web-ink);
+      text-decoration: none;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .mbl-footer-social-link svg {
+      width: 17px;
+      height: 17px;
+    }
+
+    .mbl-footer-social-link:hover,
+    .mbl-footer-social-link:focus-visible {
+      border-color: var(--vamo-web-pink);
+      color: var(--vamo-web-pink);
+    }
+
+    .mbl-footer-legal {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 14px;
+    }
+
+    .mbl-footer-legal a {
+      font-size: 12.8px;
+      font-weight: 550;
+      color: var(--vamo-web-subtle);
       text-decoration: none;
     }
 
-    .mbl-footer-links a:hover {
-      color: #ffffff;
+    .mbl-footer-legal a:hover,
+    .mbl-footer-legal a:focus-visible {
+      color: var(--vamo-web-pink);
       text-decoration: underline;
     }
 
-    /* ── Scroll-Aware Sticky Bar ────────────────────────────────── */
+    .mbl-copyright {
+      font-size: 12.5px;
+      color: var(--vamo-web-dim);
+      margin: 0;
+    }
+
+    /* ── Scroll-Aware Sticky Bar (Pill Standard) ────────────────── */
     .mbl-sticky-bar {
       position: fixed;
       left: 12px;
@@ -1116,11 +1298,11 @@ import {
       z-index: 45;
       max-width: 536px;
       margin: 0 auto;
-      padding: 9px 12px;
-      border-radius: 14px;
-      background: rgba(9, 13, 22, 0.96);
+      padding: 8px 10px 8px 16px;
+      border-radius: var(--vamo-web-radius-pill);
+      background: rgba(11, 16, 30, 0.96);
       border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.32);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.34);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1128,32 +1310,34 @@ import {
     }
 
     .mbl-sticky-copy {
-      font-size: 0.76rem;
+      font-size: 12.5px;
       font-weight: 600;
-      color: #f1f5f9;
+      color: #f8fafc;
       line-height: 1.25;
     }
 
     .mbl-sticky-btn {
       height: 36px;
-      padding: 0 14px;
+      padding: 0 16px;
       border: none;
-      border-radius: 9px;
-      background: #FE397F;
+      border-radius: var(--vamo-web-radius-pill);
+      background: var(--vamo-web-pink);
       color: #ffffff;
-      font-size: 0.8rem;
-      font-weight: 700;
+      font-family: var(--vamo-web-font-sans);
+      font-size: 13px;
+      font-weight: var(--vamo-web-weight-cta);
       white-space: nowrap;
       cursor: pointer;
       flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(254, 57, 127, 0.3);
     }
 
     @media (max-width: 374px) {
-      .mbl-brand-tag {
-        display: none;
-      }
       .mbl-header {
-        padding: 9px 10px;
+        padding: 8px 10px;
+      }
+      .mbl-login-btn {
+        padding: 0 10px;
       }
     }
   `],

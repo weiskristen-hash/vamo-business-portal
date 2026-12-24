@@ -109,10 +109,18 @@ import { MobileBusinessLandingComponent } from './mobile-business-landing.compon
         <!-- Mobile-only Partner Login Topbar (strictly hidden on desktop > 960px) -->
         <div class="mobile-login-topbar" *ngIf="!isMobileLandingSurface">
           <a routerLink="/" queryParamsHandling="preserve" class="mobile-login-brand" data-testid="mobile-login-back-landing">
-            <img src="/assets/vamo-logo.png" alt="VAMO" class="mobile-login-logo" />
+            <img
+              src="/assets/brand/logo.png"
+              srcset="/assets/brand/logo-160.webp 160w, /assets/brand/logo-320.webp 320w"
+              sizes="52px"
+              width="52"
+              height="52"
+              alt="VAMO"
+              class="mobile-login-logo"
+            />
             <span class="mobile-login-back-text">{{ 'PORTAL.MOBILE_LANDING.BACK_TO_OVERVIEW' | translate }}</span>
           </a>
-          <app-language-selector></app-language-selector>
+          <app-language-selector theme="vamo-web"></app-language-selector>
         </div>
 
         <div class="login-card">
@@ -1087,8 +1095,11 @@ import { MobileBusinessLandingComponent } from './mobile-business-landing.compon
       }
 
       .mobile-login-logo {
-        height: 28px;
-        width: auto;
+        width: 52px;
+        height: 52px;
+        margin: -8px -6px;
+        object-fit: contain;
+        display: block;
       }
 
       .login-page--mobile-auth .card-top-actions {

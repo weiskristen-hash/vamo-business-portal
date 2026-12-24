@@ -829,7 +829,10 @@ export const esTranslations: Record<string, any> = {
       "STICKY_LABEL": "1er mes gratis • 0% comisión",
       "STICKY_CTA": "Empezar mes gratis",
       "REGISTER_PROMO_SAVED": "Oferta de primer mes gratis (Vamo_go) guardada — se verificará automáticamente al activar tu plan.",
-      "FOOTER_CONSUMER_LINK": "Explorar vamo-app.com",
+      "FOOTER_TAGLINE": "Descubre República Dominicana",
+      "FOOTER_CONSUMER_LINK": "Explorar VAMO",
+      "FOOTER_BUSINESS_LINK": "Para Negocios",
+      "FOOTER_FOLLOW": "Sigue a VAMO",
       "FOOTER_TERMS": "Términos",
       "FOOTER_PRIVACY": "Privacidad",
       "FOOTER_SUPPORT": "Soporte"
