@@ -175,6 +175,75 @@ export function matchStripePlanByKey(
   return plans.find((p) => String(p.name || '').toLowerCase().includes(planKey)) ?? null;
 }
 
+export type BusinessAcquisitionMilestoneType =
+  | 'business_landing_view'
+  | 'business_plan_section_view'
+  | 'business_registration_started'
+  | 'business_registration_completed'
+  | 'business_checkout_started';
+
+export type BusinessConversionInteractionType =
+  | 'business_primary_cta_click'
+  | 'business_plan_link_click'
+  | 'business_plan_selected'
+  | 'business_login_click'
+  | 'promo_reveal';
+
+export type BusinessConversionEventType =
+  | BusinessAcquisitionMilestoneType
+  | BusinessConversionInteractionType;
+
+const DEDUPED_MILESTONE_EVENTS = new Set<BusinessConversionEventType>([
+  'business_landing_view',
+  'business_plan_section_view',
+  'business_registration_started',
+  'business_registration_completed',
+  'business_checkout_started',
+]);
+
+export function ensurePortalLandingAcquisitionContext(
+  defaultEntry = 'portal_mobile_landing',
+  lang?: string | null,
+): BusinessAcquisitionContext {
+  const existing = getSavedAcquisitionContext();
+  let mutated = false;
+  if (!existing.acq_entry) {
+    existing.acq_entry = defaultEntry;
+    mutated = true;
+  }
+  const cleanLang = sanitizeParamValue(lang, 8);
+  if (cleanLang && !existing.lang) {
+    existing.lang = cleanLang;
+    mutated = true;
+  }
+  if (mutated && typeof window !== 'undefined') {
+    try {
+      window.sessionStorage?.setItem(BUSINESS_ACQUISITION_CTX_KEY, JSON.stringify(existing));
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  return existing;
+}
+
+export function setSavedPlanSelection(planKey: BusinessSubscriptionPlanKey | null): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    if (!planKey) {
+      window.sessionStorage.removeItem(PENDING_BUSINESS_PLAN_KEY);
+      return;
+    }
+    const normalized = normalizePlanSelection(planKey);
+    if (!normalized) return;
+    window.sessionStorage.setItem(PENDING_BUSINESS_PLAN_KEY, normalized);
+    const existing = getSavedAcquisitionContext();
+    existing.plan = normalized;
+    window.sessionStorage.setItem(BUSINESS_ACQUISITION_CTX_KEY, JSON.stringify(existing));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 export function hasTrackableAcquisitionContext(ctx: BusinessAcquisitionContext): boolean {
   return Boolean(
     ctx.acq_entry ||
@@ -190,12 +259,19 @@ export function hasTrackableAcquisitionContext(ctx: BusinessAcquisitionContext):
   );
 }
 
-export function emitBusinessAcquisitionMilestone(
-  eventType:
-    | 'business_registration_started'
-    | 'business_registration_completed'
-    | 'business_checkout_started',
-  extra?: { selected_plan?: string | null; lang?: string | null; page_path?: string | null },
+export interface BusinessConversionEventMeta {
+  selected_plan?: string | null;
+  target_id?: string | null;
+  promo_code?: string | null;
+  lang?: string | null;
+  page_path?: string | null;
+  device_type?: 'mobile' | 'tablet' | 'desktop' | null;
+  allowWithoutPriorContext?: boolean;
+}
+
+export function emitBusinessConversionEvent(
+  eventType: BusinessConversionEventType,
+  extra?: BusinessConversionEventMeta,
   options?: { beaconUrl?: string; forceAllowInTest?: boolean },
 ): boolean {
   if (typeof window === 'undefined') return false;
@@ -216,26 +292,51 @@ export function emitBusinessAcquisitionMilestone(
     // Continue safely
   }
 
-  const ctx = getSavedAcquisitionContext();
-  if (!hasTrackableAcquisitionContext(ctx)) return false;
-
-  const dedupeToken = `${BUSINESS_ACQUISITION_MILESTONE_PREFIX}${eventType}:${extra?.selected_plan || ctx.plan || ''}`;
-  try {
-    if (window.sessionStorage?.getItem(dedupeToken) === '1') {
+  let ctx = getSavedAcquisitionContext();
+  if (!hasTrackableAcquisitionContext(ctx)) {
+    if (!extra?.allowWithoutPriorContext) {
       return false;
     }
-    window.sessionStorage?.setItem(dedupeToken, '1');
-  } catch {
-    // Ignore storage restrictions
+    ctx = ensurePortalLandingAcquisitionContext('portal_mobile_landing', extra?.lang);
   }
+
+  if (DEDUPED_MILESTONE_EVENTS.has(eventType)) {
+    const dedupeSuffix =
+      eventType === 'business_landing_view' || eventType === 'business_plan_section_view'
+        ? ''
+        : `:${extra?.selected_plan || ctx.plan || ''}`;
+    const dedupeToken = `${BUSINESS_ACQUISITION_MILESTONE_PREFIX}${eventType}${dedupeSuffix}`;
+    try {
+      if (window.sessionStorage?.getItem(dedupeToken) === '1') {
+        return false;
+      }
+      window.sessionStorage?.setItem(dedupeToken, '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  const detectedDevice =
+    extra?.device_type ||
+    (typeof window.innerWidth === 'number'
+      ? window.innerWidth <= 600
+        ? 'mobile'
+        : window.innerWidth <= 960
+          ? 'tablet'
+          : 'desktop'
+      : 'desktop');
+
+  const entryPath = ctx.acq_entry === 'portal_mobile_landing' ? '/' : '/business/';
 
   const payload = JSON.stringify({
     event_type: eventType,
-    entry_path: '/business/',
+    entry_path: entryPath,
     page_path: extra?.page_path || (typeof location !== 'undefined' ? location.pathname : '/register'),
     lang: extra?.lang || ctx.lang || 'en',
+    device_type: detectedDevice,
     selected_plan: extra?.selected_plan || ctx.plan || '',
-    target_id: extra?.selected_plan || ctx.plan || '',
+    target_id: extra?.target_id || extra?.selected_plan || ctx.plan || '',
+    promo_code: extra?.promo_code || '',
     utm_source: ctx.utm_source || '',
     utm_medium: ctx.utm_medium || '',
     utm_campaign: ctx.utm_campaign || '',
@@ -280,6 +381,17 @@ export function emitBusinessAcquisitionMilestone(
   }
 
   return false;
+}
+
+export function emitBusinessAcquisitionMilestone(
+  eventType:
+    | 'business_registration_started'
+    | 'business_registration_completed'
+    | 'business_checkout_started',
+  extra?: { selected_plan?: string | null; lang?: string | null; page_path?: string | null },
+  options?: { beaconUrl?: string; forceAllowInTest?: boolean },
+): boolean {
+  return emitBusinessConversionEvent(eventType, extra, options);
 }
 
 export interface AmbassadorRegistrationSyncInput {

@@ -6,12 +6,21 @@ import { businessGuard } from './core/guards/business.guard';
 // Every page is lazy-loaded so only the code for the current route is fetched.
 // Guards stay eager (they are tiny and must run before any lazy chunk loads).
 export const routes: Routes = [
-  // Public Auth Routes
+  // Public Landing & Auth Routes
+  {
+    path: '',
+    loadComponent: () =>
+      import('./pages/auth/login/login.component').then((m) => m.LoginComponent),
+    canActivate: [noAuthGuard],
+    data: { surface: 'landing' },
+    pathMatch: 'full',
+  },
   {
     path: 'login',
     loadComponent: () =>
       import('./pages/auth/login/login.component').then((m) => m.LoginComponent),
     canActivate: [noAuthGuard],
+    data: { surface: 'login' },
   },
   {
     path: 'onboarding',
@@ -142,12 +151,7 @@ export const routes: Routes = [
     ],
   },
 
-  // Default Fallbacks
-  {
-    path: '',
-    redirectTo: 'app/overview',
-    pathMatch: 'full',
-  },
+  // Default Fallback for Unknown Paths
   {
     path: '**',
     redirectTo: 'app/overview',

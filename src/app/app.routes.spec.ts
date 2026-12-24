@@ -29,15 +29,18 @@ describe('App routes (Phase 2D lazy loading contract)', () => {
   });
 
   it('preserves route guards', () => {
+    expect(top('').canActivate).toEqual([noAuthGuard]);
     expect(top('login').canActivate).toEqual([noAuthGuard]);
     expect(top('no-business').canActivate).toEqual([authGuard]);
     expect(appRoute.canActivate).toEqual([authGuard, businessGuard]);
   });
 
-  it('preserves redirects and placeholder module data', () => {
+  it('preserves redirects, public landing root without auth redirect, and placeholder module data', () => {
     expect(top('auth/register').redirectTo).toBe('register');
     expect(top('auth/login').redirectTo).toBe('login');
-    expect(top('').redirectTo).toBe('app/overview');
+    expect(top('').redirectTo).toBeUndefined();
+    expect(top('').data).toEqual({ surface: 'landing' });
+    expect(top('login').data).toEqual({ surface: 'login' });
     expect(top('**').redirectTo).toBe('app/overview');
     expect(child('').redirectTo).toBe('overview');
     expect(child('posts').redirectTo).toBe('listings');
@@ -49,7 +52,7 @@ describe('App routes (Phase 2D lazy loading contract)', () => {
 
   it('lazy-loads every page and each loader resolves to a component', async () => {
     const pages: Route[] = [
-      top('login'), top('onboarding'), top('register'), top('auth/callback'), top('no-business'), appRoute,
+      top(''), top('login'), top('onboarding'), top('register'), top('auth/callback'), top('no-business'), appRoute,
       ...['overview', 'business', 'listings', 'listings/create', 'listings/edit/:id', 'promotions', 'insights', 'billing', 'settings'].map(child),
     ];
     for (const r of pages) {

@@ -583,9 +583,131 @@ export const CANONICAL_TIER_FEATURES_ES: Record<'starter' | 'basic' | 'advanced'
   },
 };
 
+export const CANONICAL_TIER_FEATURES_FR: Record<'starter' | 'basic' | 'advanced', { maxPosts: number; features: string[] }> = {
+  starter: {
+    maxPosts: 1,
+    features: [
+      '1 annonce active (événement ou activité)',
+      'Diffusion sur l’application, le site web et les réseaux sociaux VAMO',
+      'Découverte par recherche et catégories',
+      'Réservations et demandes directes',
+    ],
+  },
+  basic: {
+    maxPosts: 4,
+    features: [
+      'Jusqu’à 4 annonces actives (événements ou activités)',
+      'Diffusion sur l’application, le site web et les réseaux sociaux VAMO',
+      'Meilleur positionnement dans les catégories pertinentes',
+      'Réservations et demandes directes',
+      'Statistiques de performance',
+    ],
+  },
+  advanced: {
+    maxPosts: 8,
+    features: [
+      'Jusqu’à 8 annonces actives (événements ou activités)',
+      'Diffusion sur l’application, le site web et les réseaux sociaux VAMO',
+      'Placement prioritaire dans la recherche et les catégories',
+      'Réservations et demandes directes',
+      'Priorité pour les opportunités promotionnelles disponibles',
+      'Statistiques de performance',
+    ],
+  },
+};
+
+export interface PublicSubscriptionPlanSummary {
+  tier: 'starter' | 'basic' | 'advanced';
+  priceId: string | null;
+  amountCents: number;
+  amountMajor: number;
+  currency: string;
+  interval: string;
+  maxPosts: number;
+  isMostPopular: boolean;
+  idealForKey: string;
+  tierAdvantageKey: string | null;
+}
+
+export const CANONICAL_TIER_ORDER: readonly ('starter' | 'basic' | 'advanced')[] = [
+  'starter',
+  'basic',
+  'advanced',
+] as const;
+
+export const CANONICAL_TIER_BASELINES: Record<
+  'starter' | 'basic' | 'advanced',
+  {
+    amountCents: number;
+    currency: string;
+    interval: string;
+    isMostPopular: boolean;
+    idealForKey: string;
+    tierAdvantageKey: string | null;
+  }
+> = {
+  starter: {
+    amountCents: 2900,
+    currency: 'usd',
+    interval: 'month',
+    isMostPopular: false,
+    idealForKey: 'PORTAL.MOBILE_LANDING.PLAN_STARTER_IDEAL',
+    tierAdvantageKey: null,
+  },
+  basic: {
+    amountCents: 5900,
+    currency: 'usd',
+    interval: 'month',
+    isMostPopular: true,
+    idealForKey: 'PORTAL.MOBILE_LANDING.PLAN_BASIC_IDEAL',
+    tierAdvantageKey: 'PORTAL.MOBILE_LANDING.PLAN_BASIC_DIFF',
+  },
+  advanced: {
+    amountCents: 9900,
+    currency: 'usd',
+    interval: 'month',
+    isMostPopular: false,
+    idealForKey: 'PORTAL.MOBILE_LANDING.PLAN_ADVANCED_IDEAL',
+    tierAdvantageKey: 'PORTAL.MOBILE_LANDING.PLAN_ADVANCED_DIFF',
+  },
+};
+
+/**
+ * Resolves public subscription plan summaries from authoritative `StripeService.getPlans()`
+ * records paired with `CANONICAL_TIER_FEATURES` (`maxPosts`: 1 / 4 / 8), falling back to
+ * canonical Stripe baselines prior to hydration or when offline.
+ */
+export function getPublicSubscriptionPlans(
+  livePlans?: readonly StripePlan[] | null,
+): PublicSubscriptionPlanSummary[] {
+  return CANONICAL_TIER_ORDER.map((tier) => {
+    const live = Array.isArray(livePlans)
+      ? livePlans.find((p) => p.tier === tier && p.amount > 0)
+      : undefined;
+    const baseline = CANONICAL_TIER_BASELINES[tier];
+    const canonicalMeta = CANONICAL_TIER_FEATURES[tier];
+    const amountCents = live?.amount ?? baseline.amountCents;
+    return {
+      tier,
+      priceId: live?.id ?? null,
+      amountCents,
+      amountMajor: Math.round(amountCents) / 100,
+      currency: (live?.currency || baseline.currency).toLowerCase(),
+      interval: live?.interval || baseline.interval,
+      maxPosts: live?.maxPosts ?? canonicalMeta.maxPosts,
+      isMostPopular: baseline.isMostPopular,
+      idealForKey: baseline.idealForKey,
+      tierAdvantageKey: baseline.tierAdvantageKey,
+    };
+  });
+}
+
 export function getCanonicalTierFeatures(tier: 'starter' | 'basic' | 'advanced', lang: string = 'en'): string[] {
   if (lang === 'es') {
     return CANONICAL_TIER_FEATURES_ES[tier]?.features ?? CANONICAL_TIER_FEATURES[tier]?.features ?? [];
+  }
+  if (lang === 'fr') {
+    return CANONICAL_TIER_FEATURES_FR[tier]?.features ?? CANONICAL_TIER_FEATURES[tier]?.features ?? [];
   }
   return CANONICAL_TIER_FEATURES[tier]?.features ?? [];
 }
