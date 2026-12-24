@@ -31,14 +31,20 @@ import {
   getCanonicalTierFeatures,
 } from '../../core/services/stripe.service';
 import {
+  FIRST_MONTH_FREE_PROMO_CODE,
   capturePromoCode,
+  capturePromoOffer,
+  clearAutoApplyPromoCode,
   clearSavedPromoCode,
+  getAutoApplyPromoCode,
   getSavedPromoCode,
+  hasFirstMonthFreeOfferInUrl,
 } from '../../core/utils/promo-code.util';
 import {
   captureBusinessAcquisition,
   clearSavedPlanSelection,
   emitBusinessAcquisitionMilestone,
+  emitBusinessConversionEvent,
   getSavedPlanSelection,
   matchStripePlanByKey,
 } from '../../core/utils/business-acquisition.util';
@@ -3640,7 +3646,14 @@ export class BillingComponent implements OnInit, OnDestroy {
     const promoParam =
       this.route.snapshot?.queryParamMap?.get('promo') ??
       (this.route.snapshot as any)?.queryParams?.['promo'];
-    capturePromoCode(promoParam);
+    const offerParam =
+      this.route.snapshot?.queryParamMap?.get('offer') ??
+      (this.route.snapshot as any)?.queryParams?.['offer'];
+    if (hasFirstMonthFreeOfferInUrl(offerParam, this.router?.url)) {
+      capturePromoOffer(promoParam ?? FIRST_MONTH_FREE_PROMO_CODE);
+    } else {
+      capturePromoCode(promoParam);
+    }
     const capturedAcq = captureBusinessAcquisition(
       this.route.snapshot?.queryParamMap,
       this.router?.url,
@@ -4330,6 +4343,7 @@ export class BillingComponent implements OnInit, OnDestroy {
 
   removePromoCode(): void {
     this.promoDismissedInCheckout = true;
+    clearAutoApplyPromoCode();
     const wasServerSessionActive = Boolean(this.clientSecret() || this.pendingSetupIntentId());
     const wasAnyPaymentActive = Boolean(
       this.paymentActive() || this.deferredElementMounted() || this.checkoutPreparing() || wasServerSessionActive
@@ -4854,17 +4868,25 @@ export class BillingComponent implements OnInit, OnDestroy {
     const seq = explicitSeq ?? ++this.checkoutPrepSeq;
     this.clearPaymentFormError();
 
-    // Auto-apply global settings.checkout_promo_code once if configured and user has no entered/saved promo
+    // Auto-apply first-month-free promotional offer (e.g. Vamo_go) or global settings.checkout_promo_code once if eligible
     const globalPromoCfg = this.checkoutPromo();
+    const offerAutoCode = getAutoApplyPromoCode();
+    const enteredTrimmed = this.couponCode().trim();
+    const candidateAutoCode =
+      offerAutoCode && (!enteredTrimmed || enteredTrimmed.toLowerCase() === offerAutoCode.toLowerCase())
+        ? offerAutoCode
+        : !enteredTrimmed && globalPromoCfg?.checkout_promo_code
+          ? globalPromoCfg.checkout_promo_code.trim()
+          : null;
+
     if (
-      globalPromoCfg?.checkout_promo_code &&
+      candidateAutoCode &&
       !this.promoDismissedInCheckout &&
       !this.checkoutPromoTried &&
-      !this.promoResult() &&
-      !this.couponCode().trim()
+      !this.promoResult()
     ) {
       this.checkoutPromoTried = true;
-      const autoCode = globalPromoCfg.checkout_promo_code.trim();
+      const autoCode = candidateAutoCode;
       const autoPreview = await this.refreshCheckoutPreview(plan, autoCode, true);
       if (seq !== this.checkoutPrepSeq || this.selectedPlan()?.id !== plan.id) return;
       if (
@@ -4889,6 +4911,13 @@ export class BillingComponent implements OnInit, OnDestroy {
           duration: autoPreview.couponDuration ?? undefined,
           durationInMonths: autoPreview.couponDurationInMonths ?? null,
         });
+        emitBusinessConversionEvent('promo_reveal', {
+          selected_plan: plan.tier,
+          promo_code: autoCode,
+          target_id: 'auto_apply_checkout',
+          lang: this.i18n.lang(),
+          page_path: '/app/billing',
+        });
         if (!this.selectedSavedMethod()) {
           await this.mountAutomaticPaymentElement(plan, autoPreview, seq);
         } else {
@@ -4896,7 +4925,12 @@ export class BillingComponent implements OnInit, OnDestroy {
         }
         return;
       }
-      // Silently leave coupon field empty if global promo is ineligible or expired (mobile parity)
+      // If account is ineligible (e.g. returning subscriber) or promo expired, clear auto-apply state and fall back cleanly
+      if (offerAutoCode) {
+        clearAutoApplyPromoCode();
+        clearSavedPromoCode();
+        this.couponCode.set('');
+      }
       this.checkoutPreview.set(null);
       this.checkoutVerificationStatus.set('unverified');
       this.couponState.set('not_applied');

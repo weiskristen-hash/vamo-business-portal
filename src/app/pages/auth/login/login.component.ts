@@ -10,14 +10,33 @@ import { LanguageSelectorComponent } from '../../../core/i18n/language-selector.
 import { environment } from '../../../../environments/environment';
 import { GoogleAuthService } from '../../../core/services/google-auth.service';
 import { appleAuthErrorKey } from '../../../core/utils/apple-auth-error';
-import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo-code.util';
+import {
+  FIRST_MONTH_FREE_PROMO_CODE,
+  capturePromoCode,
+  capturePromoOffer,
+  extractPromoFromUrl,
+  hasFirstMonthFreeOfferInUrl,
+} from '../../../core/utils/promo-code.util';
+import { PortalSeoService } from '../../../core/services/portal-seo.service';
+import { MobileBusinessLandingComponent } from './mobile-business-landing.component';
+import { VamoBusinessCategoriesComponent } from './vamo-business-categories.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, LanguageSelectorComponent],
+  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, LanguageSelectorComponent, MobileBusinessLandingComponent, VamoBusinessCategoriesComponent],
   template: `
-    <div class="login-page">
+    <div
+      class="login-page"
+      [class.login-page--mobile-landing]="isMobileLandingSurface"
+      [class.login-page--mobile-auth]="!isMobileLandingSurface"
+    >
+      <!-- Mobile-only First-Time Visitor Landing Experience (strictly hidden on desktop > 960px) -->
+      <app-mobile-business-landing
+        *ngIf="isMobileLandingSurface"
+        class="mobile-landing-host"
+      ></app-mobile-business-landing>
+
       <!-- Left Hero Panel: Dark Branded VAMO Presentation -->
       <aside class="login-hero">
         <div class="hero-glow-ambient" aria-hidden="true"></div>
@@ -40,6 +59,9 @@ import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo
                 {{ 'PORTAL.LOGIN.HERO_SUBTITLE' | translate }}
               </p>
             </div>
+
+            <!-- Official VAMO Business Categories (4 columns on desktop, immediately after Hero) -->
+            <app-vamo-business-categories surface="dark"></app-vamo-business-categories>
 
             <div class="process-section">
               <h2 class="section-title">{{ 'PORTAL.LOGIN.HOW_TITLE' | translate }}</h2>
@@ -88,6 +110,23 @@ import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo
 
       <!-- Right Panel: Clean Light Authentication Card -->
       <main class="login-panel">
+        <!-- Mobile-only Partner Login Topbar (strictly hidden on desktop > 960px) -->
+        <div class="mobile-login-topbar" *ngIf="!isMobileLandingSurface">
+          <a routerLink="/" queryParamsHandling="preserve" class="mobile-login-brand" data-testid="mobile-login-back-landing">
+            <img
+              src="/assets/brand/logo.png"
+              srcset="/assets/brand/logo-160.webp 160w, /assets/brand/logo-320.webp 320w"
+              sizes="52px"
+              width="52"
+              height="52"
+              alt="VAMO"
+              class="mobile-login-logo"
+            />
+            <span class="mobile-login-back-text">{{ 'PORTAL.MOBILE_LANDING.BACK_TO_OVERVIEW' | translate }}</span>
+          </a>
+          <app-language-selector theme="vamo-web"></app-language-selector>
+        </div>
+
         <div class="login-card">
           <div class="card-top-actions">
             <app-language-selector></app-language-selector>
@@ -310,7 +349,7 @@ import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo
     .login-page {
       display: flex;
       min-height: 100vh;
-      width: 100vw;
+      width: 100%;
       background: #f8fafc;
       font-family: "Montserrat", sans-serif;
       overflow-x: hidden;
@@ -997,6 +1036,11 @@ import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo
     }
     .create-account-btn:hover { background: #fff2fa; text-decoration: none; }
 
+    .mobile-landing-host,
+    .mobile-login-topbar {
+      display: none;
+    }
+
     /* Responsive Breakpoints */
     @media (max-width: 1200px) {
       .process-grid {
@@ -1007,44 +1051,74 @@ import { capturePromoCode, extractPromoFromUrl } from '../../../core/utils/promo
     @media (max-width: 960px) {
       .login-page {
         flex-direction: column;
+        width: 100%;
       }
 
-      .login-panel { order: -1; }
-
-      .login-hero {
-        min-width: 100%;
-        padding: 36px 24px 28px;
-        border-right: none;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      /* Root landing route (/): show compact mobile landing experience, hide login form & desktop hero */
+      .login-page--mobile-landing .mobile-landing-host {
+        display: block;
+        width: 100%;
       }
 
-      .hero-content {
-        max-width: 100%;
-        gap: 20px;
-      }
-
-      .process-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .hero-footer {
+      .login-page--mobile-landing .login-hero,
+      .login-page--mobile-landing .login-panel {
         display: none;
       }
 
-      .login-panel {
+      /* Dedicated partner login route (/login, /forgot-password, or auth redirects): show only clean login view */
+      .login-page--mobile-auth .login-hero {
+        display: none;
+      }
+
+      .login-page--mobile-auth .login-panel {
         min-width: 100%;
-        padding: 32px 16px 48px;
+        width: 100%;
+        padding: 16px 16px 36px;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .login-page--mobile-auth .mobile-login-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        width: 100%;
+        max-width: 460px;
+        margin-bottom: 16px;
+      }
+
+      .mobile-login-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        text-decoration: none;
+        color: #0f172a;
+        font-size: 0.84rem;
+        font-weight: 700;
+      }
+
+      .mobile-login-logo {
+        width: 52px;
+        height: 52px;
+        margin: -8px -6px;
+        object-fit: contain;
+        display: block;
+      }
+
+      .login-page--mobile-auth .card-top-actions {
+        display: none;
       }
 
       .login-card {
-        padding: 28px 22px;
-        max-width: 100%;
+        padding: 26px 20px;
+        max-width: 460px;
       }
 
       .signup-prompt {
         flex-direction: column;
         text-align: center;
-        gap: 6px;
+        gap: 8px;
       }
     }
   `],
@@ -1056,7 +1130,10 @@ export class LoginComponent implements OnInit, AfterViewInit {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private i18n = inject(I18nService);
+  private portalSeo = inject(PortalSeoService);
   private cdr = inject(ChangeDetectorRef);
+
+  isMobileLandingSurface = false;
 
   @ViewChild('googleBtnContainer') googleBtnContainer?: ElementRef<HTMLDivElement>;
 
@@ -1140,6 +1217,7 @@ export class LoginComponent implements OnInit, AfterViewInit {
   constructor() {
     effect(() => {
       const currentLang = this.i18n.lang();
+      this.portalSeo.applySurfaceSeo(this.isMobileLandingSurface ? 'landing' : 'login', currentLang);
       if (this.isGoogleLoaded && this.googleBtnContainer?.nativeElement) {
         this.renderGoogleButton(currentLang);
       }
@@ -1215,11 +1293,32 @@ export class LoginComponent implements OnInit, AfterViewInit {
     const rawReturnUrl = this.route.snapshot.queryParams['returnUrl'] || sessionStoredReturnUrl || '/app/overview';
     this.returnUrl = this.authService.sanitizeReturnUrl(rawReturnUrl);
 
+    const routeSurface = this.route.snapshot.data?.['surface'];
+    const hasExplicitAuthQuery = Boolean(
+      this.route.snapshot.queryParams?.['returnUrl'] ||
+        queryReason === 'expired' ||
+        this.sessionExpiredNotice ||
+        (typeof queryError === 'string' && queryError.trim()) ||
+        (typeof prefillEmail === 'string' && prefillEmail.trim()) ||
+        isForgotPasswordRoute,
+    );
+    this.isMobileLandingSurface = routeSurface === 'landing' && !hasExplicitAuthQuery;
+    this.portalSeo.applySurfaceSeo(this.isMobileLandingSurface ? 'landing' : 'login', this.i18n.lang());
+
     const promoParam =
       this.route.snapshot.queryParamMap?.get('promo') ??
       this.route.snapshot.queryParams?.['promo'] ??
       extractPromoFromUrl(rawReturnUrl);
-    capturePromoCode(promoParam);
+    if (
+      hasFirstMonthFreeOfferInUrl(
+        this.route.snapshot.queryParamMap?.get('offer') ?? this.route.snapshot.queryParams?.['offer'],
+        rawReturnUrl,
+      )
+    ) {
+      capturePromoOffer(promoParam ?? FIRST_MONTH_FREE_PROMO_CODE);
+    } else {
+      capturePromoCode(promoParam);
+    }
 
     if (typeof window !== 'undefined' && this.googleLoginEnabled) {
       this.googleAuthService.loadGoogleScript()

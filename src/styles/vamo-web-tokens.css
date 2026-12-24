@@ -1,0 +1,73 @@
+/* ==========================================================================
+   VAMO Unified Website Design System — Modular Brand Tokens (Business Portal)
+   Source of Truth:
+   - weiskristen-hash/website/css/unified-shell.css
+   - weiskristen-hash/website/css/business-landing.css
+   Purpose:
+   - Keeps public-facing Business Portal mobile surfaces 100% aligned with
+     https://vamo-app.com/ and https://vamo-app.com/business/.
+   - Modular token layer so adopting future VAMO website design-system updates
+     requires updating only these custom properties, without a component rewrite.
+   ========================================================================== */
+
+:root {
+  /* ── 1. Typography Tokens (Established VAMO Website Standard: Inter) ─── */
+  --vamo-web-font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --vamo-web-font-display: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --vamo-web-weight-display: 800;
+  --vamo-web-weight-heading: 800;
+  --vamo-web-weight-cta: 700;
+  --vamo-web-tracking-h1: -0.03em;
+  --vamo-web-tracking-h2: -0.025em;
+  --vamo-web-tracking-h3: -0.015em;
+
+  /* ── 2. Official VAMO Website Brand Colors ───────────────────────────── */
+  --vamo-web-pink: #fe397f;
+  --vamo-web-pink-hover: #e6286d;
+  --vamo-web-pink-soft: #fff2f7;
+  --vamo-web-pink-border: #f8cfe0;
+  --vamo-web-pink-eyebrow-bg: rgba(254, 57, 127, 0.18);
+  --vamo-web-pink-eyebrow-border: rgba(254, 57, 127, 0.42);
+  --vamo-web-pink-eyebrow-text: #ffd6e6;
+
+  --vamo-web-teal: #0891b2;
+  --vamo-web-teal-soft: #ecfeff;
+
+  /* ── 3. Ink & Surface Hierarchy ──────────────────────────────────────── */
+  --vamo-web-ink: #0f172a;
+  --vamo-web-ink-soft: #334155;
+  --vamo-web-muted: #475569;
+  --vamo-web-subtle: #64748b;
+  --vamo-web-dim: #94a3b8;
+
+  --vamo-web-surface: #ffffff;
+  --vamo-web-sand: #f8fafc;
+  --vamo-web-tile: #f1f5f9;
+  --vamo-web-border: #e2e8f0;
+  --vamo-web-border-strong: #cbd5e1;
+
+  /* ── 4. Dark Hero & Conversion Band Surfaces ─────────────────────────── */
+  --vamo-web-header-bg: rgba(11, 16, 30, 0.9);
+  --vamo-web-hero-bg:
+    radial-gradient(circle at 15% 15%, rgba(254, 57, 127, 0.22), rgba(0, 0, 0, 0) 42%),
+    linear-gradient(140deg, #090e1c 0%, #111a2e 55%, #1a1128 100%);
+  --vamo-web-final-bg:
+    radial-gradient(circle at 85% 20%, rgba(254, 57, 127, 0.2), rgba(0, 0, 0, 0) 46%),
+    linear-gradient(140deg, #090e1c 0%, #111a2e 55%, #1a1128 100%);
+  --vamo-web-phone-bezel: linear-gradient(160deg, #27324a 0%, #0d1322 100%);
+
+  /* ── 5. Border Radii & Elevation Shadows ─────────────────────────────── */
+  --vamo-web-radius-pill: 999px;
+  --vamo-web-radius-phone: 22px;
+  --vamo-web-radius-phone-screen: 17px;
+  --vamo-web-radius-card-lg: 18px;
+  --vamo-web-radius-card: 16px;
+  --vamo-web-radius-md: 14px;
+  --vamo-web-radius-sm: 10px;
+
+  --vamo-web-shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.05);
+  --vamo-web-shadow-md: 0 12px 28px rgba(15, 23, 42, 0.09);
+  --vamo-web-shadow-cta: 0 12px 28px rgba(254, 57, 127, 0.32);
+  --vamo-web-shadow-selected: 0 14px 30px rgba(254, 57, 127, 0.14);
+  --vamo-web-shadow-phone: 0 16px 34px rgba(0, 0, 0, 0.44);
+}
