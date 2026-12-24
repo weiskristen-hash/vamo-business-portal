@@ -161,16 +161,27 @@ describe('MobileBusinessLandingComponent & End-to-End Promo / SEO Redesign', () 
       ) as HTMLElement[];
       expect(categoryCards.length).toBe(8);
       expect(categoryCards.map((c) => c.querySelector('.vbc-label')?.textContent?.trim())).toEqual([
-        'Food & Drink',
         'Live Music & Nightlife',
+        'Food & Drink',
         'Excursions & Rentals',
-        'Sports & Outdoor',
         'Yoga & Wellness',
         'Arts & Culture',
+        'Sports & Outdoor',
         'Personalized Services',
         'Celebrations & Festivities',
       ]);
-      expect(categoryCards.every((c) => Boolean(c.querySelector('.vbc-icon svg')))).toBe(true);
+      expect(
+        categoryCards.map((c) => (c.querySelector('img.vbc-icon-img') as HTMLImageElement)?.getAttribute('src')),
+      ).toEqual([
+        '/assets/category-icons/music_nightlife.png',
+        '/assets/category-icons/Food_drink.png',
+        '/assets/category-icons/excursion.png',
+        '/assets/category-icons/Wellness.png',
+        '/assets/category-icons/arts_and_culture.png',
+        '/assets/category-icons/sports_outdoor.png',
+        '/assets/category-icons/personalized.png',
+        '/assets/category-icons/celebrations_festivities.png',
+      ]);
       expect(
         el.querySelector('[data-testid="vamo-business-categories-more"]')?.textContent?.trim(),
       ).toBe('And so much more.');
