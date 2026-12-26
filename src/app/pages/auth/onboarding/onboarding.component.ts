@@ -21,6 +21,7 @@ import {
   FIRST_MONTH_FREE_PROMO_CODE,
   capturePromoCode,
   capturePromoOffer,
+  clearFirstMonthFreePromoIfSaved,
   extractPromoFromUrl,
   getAutoApplyPromoCode,
   hasFirstMonthFreeOfferInUrl,
@@ -28,8 +29,10 @@ import {
 import { PortalSeoService } from '../../../core/services/portal-seo.service';
 import {
   captureBusinessAcquisition,
+  clearSavedFeaturedPackageIntent,
   emitBusinessAcquisitionMilestone,
   flushPendingAmbassadorReferrals,
+  getSavedFeaturedPackageIntent,
   getSavedPlanSelection,
   syncAmbassadorRegistrationReferral,
 } from '../../../core/utils/business-acquisition.util';
@@ -139,18 +142,34 @@ export class OnboardingComponent implements OnInit {
     const offerParam =
       this.route.snapshot.queryParamMap?.get('offer') ??
       (this.route.snapshot as any)?.queryParams?.['offer'];
-    if (hasFirstMonthFreeOfferInUrl(offerParam, this.router.url)) {
+    const packageParam =
+      (
+        this.route.snapshot.queryParamMap?.get('package') ??
+        (this.route.snapshot as any)?.queryParams?.['package'] ??
+        ''
+      )
+        .toString()
+        .trim()
+        .toLowerCase();
+    const isFeaturedPackageEntry = packageParam === 'featured';
+
+    if (isFeaturedPackageEntry) {
+      clearFirstMonthFreePromoIfSaved();
+    } else if (hasFirstMonthFreeOfferInUrl(offerParam, this.router.url)) {
       capturePromoOffer(promoParam ?? FIRST_MONTH_FREE_PROMO_CODE);
     } else {
       capturePromoCode(promoParam);
     }
-    this.hasAutoPromoOffer.set(Boolean(getAutoApplyPromoCode()));
 
     const acq = captureBusinessAcquisition(
       this.route.snapshot.queryParamMap,
       this.router.url,
       (this.route.snapshot as any)?.queryParams,
     );
+    if (getSavedFeaturedPackageIntent() && !acq.plan) {
+      clearFirstMonthFreePromoIfSaved();
+    }
+    this.hasAutoPromoOffer.set(Boolean(getAutoApplyPromoCode()));
     const langParam = acq.context.lang;
     if (langParam === 'en' || langParam === 'es' || langParam === 'fr') {
       this.i18n.setLang(langParam);
@@ -171,8 +190,17 @@ export class OnboardingComponent implements OnInit {
     if (currentUser) {
       if (currentUser.provider_link?.id) {
         if (acq.plan) {
+          clearSavedFeaturedPackageIntent();
           await this.router.navigate(['/app/billing'], {
             queryParams: { plan: acq.plan },
+            replaceUrl: true,
+          });
+          return;
+        }
+        if (getSavedFeaturedPackageIntent()) {
+          clearSavedFeaturedPackageIntent();
+          await this.router.navigate(['/app/billing'], {
+            queryParams: { package: 'featured' },
             replaceUrl: true,
           });
           return;
@@ -455,10 +483,18 @@ export class OnboardingComponent implements OnInit {
       });
 
       const pendingPlan = getSavedPlanSelection();
+      const pendingFeaturedPackage = getSavedFeaturedPackageIntent();
       const autoPromo = getAutoApplyPromoCode();
       if (pendingPlan) {
+        clearSavedFeaturedPackageIntent();
         await this.router.navigate(['/app/billing'], {
           queryParams: { plan: pendingPlan },
+          replaceUrl: true,
+        });
+      } else if (pendingFeaturedPackage) {
+        clearSavedFeaturedPackageIntent();
+        await this.router.navigate(['/app/billing'], {
+          queryParams: { package: 'featured' },
           replaceUrl: true,
         });
       } else if (autoPromo) {

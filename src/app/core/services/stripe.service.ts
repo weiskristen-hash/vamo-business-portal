@@ -7,6 +7,7 @@ import { I18nService } from '../i18n/i18n.service';
 import { CheckoutAuditService } from './checkout-audit.service';
 import { readItems } from '@directus/sdk';
 import { directusClient } from '../directus/directus-client';
+import { isFirstMonthFreeSubscriptionOnlyPromo } from '../utils/promo-code.util';
 
 export type CouponVerificationState =
   | 'not_applied'
@@ -712,6 +713,120 @@ export function getCanonicalTierFeatures(tier: 'starter' | 'basic' | 'advanced',
   return CANONICAL_TIER_FEATURES[tier]?.features ?? [];
 }
 
+export interface PublicFeaturedEventOptionSummary {
+  months: 1 | 2 | 3;
+  weeks: 4 | 8 | 12;
+  priceId: string | null;
+  amountCents: number;
+  amountMajor: number;
+  currency: string;
+}
+
+export type PublicBoostOptionKey = 'main_banner' | 'whats_hot' | 'single_post';
+
+export interface PublicBoostOptionSummary {
+  key: PublicBoostOptionKey;
+  priceId: string | null;
+  amountCents: number;
+  amountMajor: number;
+  currency: string;
+  durationDays: number;
+}
+
+export interface PublicAdditionalOptionsCatalog {
+  featuredPackageEnabled: boolean;
+  featuredEventOptions: PublicFeaturedEventOptionSummary[];
+  boostOptions: PublicBoostOptionSummary[];
+}
+
+export const CANONICAL_FEATURED_EVENT_BASELINES: readonly {
+  months: 1 | 2 | 3;
+  weeks: 4 | 8 | 12;
+  amountCents: number;
+  currency: string;
+}[] = [
+  { months: 1, weeks: 4, amountCents: 9900, currency: 'usd' },
+  { months: 2, weeks: 8, amountCents: 19800, currency: 'usd' },
+  { months: 3, weeks: 12, amountCents: 29700, currency: 'usd' },
+] as const;
+
+export const CANONICAL_BOOST_BASELINES: readonly {
+  key: PublicBoostOptionKey;
+  amountCents: number;
+  currency: string;
+  durationDays: number;
+}[] = [
+  { key: 'main_banner', amountCents: 3000, currency: 'usd', durationDays: 7 },
+  { key: 'whats_hot', amountCents: 1500, currency: 'usd', durationDays: 7 },
+  { key: 'single_post', amountCents: 2000, currency: 'usd', durationDays: 30 },
+] as const;
+
+function normalizeCatalogName(raw: unknown): string {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019'`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Resolves public One-Time Event (Featured Event Package) and Promotional Boost / Add-On
+ * options from authoritative `STRIPE_GET_ADDON_PRICES_FLOW` Stripe records, paired with
+ * canonical Stripe baselines prior to hydration or when offline.
+ */
+export function resolvePublicAdditionalOptionsCatalog(
+  rawStripePrices?: readonly any[] | null,
+  featuredPackageEnabled: boolean = true,
+): PublicAdditionalOptionsCatalog {
+  const activeOneTime = Array.isArray(rawStripePrices)
+    ? rawStripePrices.filter(
+        (p) => p && p.active !== false && typeof p.unit_amount === 'number' && p.unit_amount > 0 && !p.recurring,
+      )
+    : [];
+
+  const featuredEventOptions: PublicFeaturedEventOptionSummary[] = CANONICAL_FEATURED_EVENT_BASELINES.map((base) => {
+    const live = activeOneTime.find(
+      (p) =>
+        p.metadata?.vamo_package === 'featured_event' &&
+        Number(p.metadata?.weeks) === base.weeks,
+    );
+    const amountCents = live?.unit_amount ?? base.amountCents;
+    return {
+      months: base.months,
+      weeks: base.weeks,
+      priceId: typeof live?.id === 'string' ? live.id : null,
+      amountCents,
+      amountMajor: Math.round(amountCents) / 100,
+      currency: String(live?.currency || base.currency).toLowerCase(),
+    };
+  });
+
+  const nonPackageAddons = activeOneTime.filter((p) => !p.metadata?.vamo_package);
+  const boostOptions: PublicBoostOptionSummary[] = CANONICAL_BOOST_BASELINES.map((base) => {
+    const live = nonPackageAddons.find((p) => {
+      const norm = normalizeCatalogName(p.product?.name ?? p.name ?? p.productName ?? '');
+      if (base.key === 'main_banner') return norm.includes('main banner');
+      if (base.key === 'whats_hot') return norm.includes('whats hot');
+      return norm.includes('single') || norm.includes('post');
+    });
+    const amountCents = live?.unit_amount ?? base.amountCents;
+    return {
+      key: base.key,
+      priceId: typeof live?.id === 'string' ? live.id : null,
+      amountCents,
+      amountMajor: Math.round(amountCents) / 100,
+      currency: String(live?.currency || base.currency).toLowerCase(),
+      durationDays: base.durationDays,
+    };
+  });
+
+  return {
+    featuredPackageEnabled,
+    featuredEventOptions,
+    boostOptions,
+  };
+}
+
 interface VerifiedPreviewSnapshot {
   priceId: string;
   subtotal: number;
@@ -853,6 +968,39 @@ export class StripeService {
       .filter((p: StripeAddonPlan) => !!p.id);
   }
 
+  /**
+   * Retrieves authoritative public One-Time Event (Featured Event Package) and Promotional
+   * Boost / Add-On pricing from `STRIPE_GET_ADDON_PRICES_FLOW` and `settings.featured_package_enabled`.
+   */
+  async getPublicAdditionalOptionsCatalog(): Promise<PublicAdditionalOptionsCatalog> {
+    const flowId = runtimeConfig.stripeGetAddonPricesFlow;
+    const [rawPrices, enabledFlag] = await Promise.all([
+      flowId
+        ? this.flowPost(flowId, {})
+            .then((res) => {
+              const body = res?.data ?? res;
+              return Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : null;
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
+      directusClient
+        .request(
+          readItems('settings' as any, {
+            limit: 1,
+            fields: ['featured_package_enabled'],
+            sort: ['id'],
+          } as any),
+        )
+        .then((result: any) => {
+          const row: any = Array.isArray(result) ? result[0] : result;
+          return typeof row?.featured_package_enabled === 'boolean' ? row.featured_package_enabled : true;
+        })
+        .catch(() => true),
+    ]);
+
+    return resolvePublicAdditionalOptionsCatalog(rawPrices, enabledFlag);
+  }
+
   async getBoostAvailability(areaId?: string | null): Promise<BoostAvailability> {
     const flowId = runtimeConfig.getBoostAvailabilityFlow;
     if (!flowId) {
@@ -915,6 +1063,9 @@ export class StripeService {
     const flowId = runtimeConfig.stripeCreateAddonPaymentFlow;
     if (!flowId) {
       throw new Error('Boost payment flow is not configured.');
+    }
+    if (promotionCode && isFirstMonthFreeSubscriptionOnlyPromo(promotionCode)) {
+      throw new Error(this.i18n.t('PORTAL.BILLING.COUPON_NOT_APPLICABLE'));
     }
     const lockKey = `${priceId}:${type}:${providerId ?? ''}:${eventId ?? ''}:${scheduledStart ?? ''}:${promotionCode ?? ''}`;
     const existing = this.inFlightAddonPayments.get(lockKey);

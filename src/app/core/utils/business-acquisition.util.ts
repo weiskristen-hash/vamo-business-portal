@@ -4,6 +4,7 @@ import type { StripePlan } from '../services/stripe.service';
 export type BusinessSubscriptionPlanKey = 'starter' | 'basic' | 'advanced';
 
 export const PENDING_BUSINESS_PLAN_KEY = 'vamo_pending_business_plan';
+export const PENDING_FEATURED_PACKAGE_KEY = 'vamo_pending_featured_package';
 export const BUSINESS_ACQUISITION_CTX_KEY = 'vamo_business_acquisition_ctx';
 export const BUSINESS_REFERRAL_PERSIST_KEY = 'vamo_business_referral_ctx_v1';
 export const PENDING_REFERRAL_SYNC_QUEUE_KEY = 'vamo_pending_referral_registrations_v1';
@@ -106,12 +107,25 @@ export function captureBusinessAcquisition(
   let mutated = false;
 
   const incomingPlan = normalizePlanSelection(readKey('plan'));
+  const incomingPackage = sanitizeParamValue(readKey('package'), 24)?.toLowerCase() ?? null;
   if (incomingPlan) {
     existing.plan = incomingPlan;
     mutated = true;
     if (typeof window !== 'undefined' && window.sessionStorage) {
       try {
         window.sessionStorage.setItem(PENDING_BUSINESS_PLAN_KEY, incomingPlan);
+        window.sessionStorage.removeItem(PENDING_FEATURED_PACKAGE_KEY);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  } else if (incomingPackage === 'featured') {
+    delete existing.plan;
+    mutated = true;
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      try {
+        window.sessionStorage.removeItem(PENDING_BUSINESS_PLAN_KEY);
+        window.sessionStorage.setItem(PENDING_FEATURED_PACKAGE_KEY, '1');
       } catch {
         // Ignore storage restrictions
       }
@@ -165,6 +179,33 @@ export function clearSavedPlanSelection(): void {
   }
 }
 
+export function setSavedFeaturedPackageIntent(enabled: boolean): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    if (enabled) {
+      window.sessionStorage.setItem(PENDING_FEATURED_PACKAGE_KEY, '1');
+      window.sessionStorage.removeItem(PENDING_BUSINESS_PLAN_KEY);
+    } else {
+      window.sessionStorage.removeItem(PENDING_FEATURED_PACKAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function getSavedFeaturedPackageIntent(): boolean {
+  if (typeof window === 'undefined' || !window.sessionStorage) return false;
+  try {
+    return window.sessionStorage.getItem(PENDING_FEATURED_PACKAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function clearSavedFeaturedPackageIntent(): void {
+  setSavedFeaturedPackageIntent(false);
+}
+
 export function matchStripePlanByKey(
   plans: readonly StripePlan[] | null | undefined,
   planKey: BusinessSubscriptionPlanKey | null | undefined,
@@ -187,6 +228,9 @@ export type BusinessConversionInteractionType =
   | 'business_plan_link_click'
   | 'business_plan_selected'
   | 'business_login_click'
+  | 'business_more_options_expand'
+  | 'business_one_time_event_click'
+  | 'business_boost_login_click'
   | 'promo_reveal';
 
 export type BusinessConversionEventType =
@@ -236,6 +280,7 @@ export function setSavedPlanSelection(planKey: BusinessSubscriptionPlanKey | nul
     const normalized = normalizePlanSelection(planKey);
     if (!normalized) return;
     window.sessionStorage.setItem(PENDING_BUSINESS_PLAN_KEY, normalized);
+    window.sessionStorage.removeItem(PENDING_FEATURED_PACKAGE_KEY);
     const existing = getSavedAcquisitionContext();
     existing.plan = normalized;
     window.sessionStorage.setItem(BUSINESS_ACQUISITION_CTX_KEY, JSON.stringify(existing));

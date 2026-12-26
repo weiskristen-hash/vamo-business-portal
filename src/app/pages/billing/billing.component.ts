@@ -35,13 +35,16 @@ import {
   capturePromoCode,
   capturePromoOffer,
   clearAutoApplyPromoCode,
+  clearFirstMonthFreePromoIfSaved,
   clearSavedPromoCode,
   getAutoApplyPromoCode,
   getSavedPromoCode,
   hasFirstMonthFreeOfferInUrl,
+  isFirstMonthFreeSubscriptionOnlyPromo,
 } from '../../core/utils/promo-code.util';
 import {
   captureBusinessAcquisition,
+  clearSavedFeaturedPackageIntent,
   clearSavedPlanSelection,
   emitBusinessAcquisitionMilestone,
   emitBusinessConversionEvent,
@@ -3643,13 +3646,22 @@ export class BillingComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
+    const packageParam = String(
+      this.route.snapshot?.queryParamMap?.get('package') ??
+        (this.route.snapshot as any)?.queryParams?.['package'] ??
+        '',
+    )
+      .trim()
+      .toLowerCase();
     const promoParam =
       this.route.snapshot?.queryParamMap?.get('promo') ??
       (this.route.snapshot as any)?.queryParams?.['promo'];
     const offerParam =
       this.route.snapshot?.queryParamMap?.get('offer') ??
       (this.route.snapshot as any)?.queryParams?.['offer'];
-    if (hasFirstMonthFreeOfferInUrl(offerParam, this.router?.url)) {
+    if (packageParam === 'featured') {
+      clearFirstMonthFreePromoIfSaved();
+    } else if (hasFirstMonthFreeOfferInUrl(offerParam, this.router?.url)) {
       capturePromoOffer(promoParam ?? FIRST_MONTH_FREE_PROMO_CODE);
     } else {
       capturePromoCode(promoParam);
@@ -3706,10 +3718,13 @@ export class BillingComponent implements OnInit, OnDestroy {
       }
     }
 
-    if (this.route.snapshot?.queryParamMap?.get('package') === 'featured' && typeof document !== 'undefined') {
-      setTimeout(() => {
-        document.getElementById('featured-event-package-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 150);
+    if (this.route.snapshot?.queryParamMap?.get('package') === 'featured') {
+      clearSavedFeaturedPackageIntent();
+      if (typeof document !== 'undefined') {
+        setTimeout(() => {
+          document.getElementById('featured-event-package-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 150);
+      }
     }
   }
 
@@ -7224,10 +7239,18 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.addonCouponError.set(null);
     this.addonPromoResult.set(null);
     try {
+      if (isFirstMonthFreeSubscriptionOnlyPromo(code)) {
+        this.addonCouponError.set(this.i18n.t('PORTAL.BILLING.COUPON_NOT_APPLICABLE'));
+        return;
+      }
       const addon = this.singlePostPrice();
       const res = addon?.id
         ? await this.stripeService.validatePromoCode(code, addon.id)
         : await this.stripeService.validatePromoCode(code);
+      if (isFirstMonthFreeSubscriptionOnlyPromo(code, res)) {
+        this.addonCouponError.set(this.i18n.t('PORTAL.BILLING.COUPON_NOT_APPLICABLE'));
+        return;
+      }
       const cleanPromoId = typeof res?.promoCodeId === 'string' ? res.promoCodeId.trim() : '';
       const addonCurrency = (addon?.currency || 'usd').toLowerCase();
       const hasCurrencyMismatch = Boolean(
