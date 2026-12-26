@@ -8,6 +8,15 @@ export const frTranslations: Record<string, any> = {
     "SOFT_BUTTON": "Mettre à jour",
     "DISMISS": "Fermer"
   },
+  "WEBSITE_MENU": {
+    "TOGGLE_ARIA": "Ouvrir le menu de navigation",
+    "HOME": "Accueil",
+    "EXPLORE": "Explorer",
+    "TRAVEL_GUIDES": "Guides de Voyage",
+    "FOR_BUSINESS": "Entreprises",
+    "SUPPORT": "Support",
+    "FOLLOW_VAMO": "Suivez VAMO"
+  },
   "COMMON": {
     "YES": "Oui",
     "NO": "Non",
