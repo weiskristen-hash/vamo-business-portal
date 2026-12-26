@@ -4,6 +4,15 @@ export const esTranslations: Record<string, any> = {
     "FORCE_MESSAGE": "Hay una nueva versión de Vamo disponible. Actualiza la app para continuar.",
     "UPDATE_BUTTON": "Actualizar ahora"
   },
+  "WEBSITE_MENU": {
+    "TOGGLE_ARIA": "Abrir menú de navegación",
+    "HOME": "Inicio",
+    "EXPLORE": "Explorar",
+    "TRAVEL_GUIDES": "Guías de Viaje",
+    "FOR_BUSINESS": "Para Negocios",
+    "SUPPORT": "Soporte",
+    "FOLLOW_VAMO": "Sigue a VAMO"
+  },
   "COMMON": {
     "YES": "Sí",
     "NO": "No",

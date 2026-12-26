@@ -16,6 +16,7 @@ import { I18nService } from '../../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../../core/i18n/translate.pipe';
 import { LanguageSelectorComponent } from '../../../core/i18n/language-selector.component';
 import { VamoBusinessCategoriesComponent } from './vamo-business-categories.component';
+import { VamoWebsiteMenuComponent } from './vamo-website-menu.component';
 import {
   PublicSubscriptionPlanSummary,
   StripePlan,
@@ -45,6 +46,7 @@ import {
     TranslatePipe,
     LanguageSelectorComponent,
     VamoBusinessCategoriesComponent,
+    VamoWebsiteMenuComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -81,6 +83,7 @@ import {
             {{ 'PORTAL.MOBILE_LANDING.HEADER_LOGIN' | translate }}
           </a>
           <app-language-selector theme="vamo-web"></app-language-selector>
+          <app-vamo-website-menu activeItem="business"></app-vamo-website-menu>
         </div>
       </header>
 
