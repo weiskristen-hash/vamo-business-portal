@@ -10,20 +10,161 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
+import { readItems } from '@directus/sdk';
+import { directusClient } from '../../../core/directus/directus-client';
+import { runtimeConfig } from '../../../core/config/runtime-config';
 import { I18nService } from '../../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../../core/i18n/translate.pipe';
+import { StripeAddonPlan, StripeService } from '../../../core/services/stripe.service';
 import {
-  PublicAdditionalOptionsCatalog,
-  PublicBoostOptionSummary,
-  StripeService,
-} from '../../../core/services/stripe.service';
-import { clearFirstMonthFreePromoIfSaved } from '../../../core/utils/promo-code.util';
-import {
-  clearSavedPlanSelection,
   emitBusinessConversionEvent,
   ensurePortalLandingAcquisitionContext,
-  setSavedFeaturedPackageIntent,
 } from '../../../core/utils/business-acquisition.util';
+
+export type PublicBoostOptionKey = 'main_banner' | 'whats_hot' | 'single_post';
+
+export interface PublicFeaturedEventOptionSummary {
+  months: 1 | 2 | 3;
+  weeks: 4 | 8 | 12;
+  priceId: string | null;
+  amountCents: number;
+  amountMajor: number;
+  currency: string;
+}
+
+export interface PublicBoostOptionSummary {
+  key: PublicBoostOptionKey;
+  priceId: string | null;
+  amountCents: number;
+  amountMajor: number;
+  currency: string;
+  durationDays: number;
+  billingUnit: 'week' | 'one_time';
+}
+
+export interface PublicAdditionalOptionsCatalog {
+  featuredPackageEnabled: boolean;
+  featuredEventOptions: PublicFeaturedEventOptionSummary[];
+  boostOptions: PublicBoostOptionSummary[];
+}
+
+const EXISTING_FEATURED_EVENT_BASELINES: readonly {
+  months: 1 | 2 | 3;
+  weeks: 4 | 8 | 12;
+  amountCents: number;
+  currency: string;
+}[] = [
+  { months: 1, weeks: 4, amountCents: 9900, currency: 'usd' },
+  { months: 2, weeks: 8, amountCents: 19800, currency: 'usd' },
+  { months: 3, weeks: 12, amountCents: 29700, currency: 'usd' },
+] as const;
+
+const EXISTING_BOOST_BASELINES: readonly {
+  key: PublicBoostOptionKey;
+  amountCents: number;
+  currency: string;
+  durationDays: number;
+  billingUnit: 'week' | 'one_time';
+}[] = [
+  { key: 'main_banner', amountCents: 3000, currency: 'usd', durationDays: 7, billingUnit: 'week' },
+  { key: 'whats_hot', amountCents: 1500, currency: 'usd', durationDays: 7, billingUnit: 'week' },
+  { key: 'single_post', amountCents: 2000, currency: 'usd', durationDays: 30, billingUnit: 'one_time' },
+] as const;
+
+function normalizeCatalogName(raw: unknown): string {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019'`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Resolves public One-Time Event and Promotional Boost / Add-On summaries from the
+ * existing pricing source (`STRIPE_GET_ADDON_PRICES_FLOW` / `StripeService.getAddonPrices()`
+ * and Directus `settings.featured_package_enabled`), paired with existing baseline prices
+ * prior to hydration or when offline (matching `getPublicSubscriptionPlans()`).
+ */
+export function resolvePublicAdditionalOptionsCatalog(
+  rawFlowPrices?: readonly any[] | null,
+  addonPlans?: readonly StripeAddonPlan[] | null,
+  featuredPackageEnabled: boolean = true,
+): PublicAdditionalOptionsCatalog {
+  const activeFlowPrices = Array.isArray(rawFlowPrices)
+    ? rawFlowPrices.filter(
+        (p) =>
+          p &&
+          p.active !== false &&
+          typeof p.unit_amount === 'number' &&
+          p.unit_amount > 0 &&
+          !p.recurring,
+      )
+    : [];
+
+  const featuredEventOptions: PublicFeaturedEventOptionSummary[] = EXISTING_FEATURED_EVENT_BASELINES.map(
+    (base) => {
+      const live = activeFlowPrices.find(
+        (p) =>
+          p.metadata?.vamo_package === 'featured_event' &&
+          Number(p.metadata?.weeks) === base.weeks,
+      );
+      const amountCents = live?.unit_amount ?? base.amountCents;
+      return {
+        months: base.months,
+        weeks: base.weeks,
+        priceId: typeof live?.id === 'string' ? live.id : null,
+        amountCents,
+        amountMajor: Math.round(amountCents) / 100,
+        currency: String(live?.currency || base.currency).toLowerCase(),
+      };
+    },
+  );
+
+  const validAddons = Array.isArray(addonPlans)
+    ? addonPlans.filter((p) => p && typeof p.amount === 'number' && p.amount > 0)
+    : [];
+  const nonPackageFlowPrices = activeFlowPrices.filter((p) => !p.metadata?.vamo_package);
+
+  const boostOptions: PublicBoostOptionSummary[] = EXISTING_BOOST_BASELINES.map((base) => {
+    const matchName = (rawName: unknown): boolean => {
+      const norm = normalizeCatalogName(rawName);
+      if (base.key === 'main_banner') return norm.includes('main banner');
+      if (base.key === 'whats_hot') return norm.includes('whats hot');
+      return norm.includes('single') || norm.includes('post');
+    };
+
+    const fromAddonService = validAddons.find(
+      (p) => matchName(p.productName) || matchName(p.name),
+    );
+    const fromFlow = nonPackageFlowPrices.find((p) =>
+      matchName(p.product?.name ?? p.name ?? p.productName ?? ''),
+    );
+
+    const amountCents = fromAddonService?.amount ?? fromFlow?.unit_amount ?? base.amountCents;
+    const priceId =
+      (typeof fromAddonService?.id === 'string' ? fromAddonService.id : null) ??
+      (typeof fromFlow?.id === 'string' ? fromFlow.id : null);
+    const currency = String(
+      fromAddonService?.currency || fromFlow?.currency || base.currency,
+    ).toLowerCase();
+
+    return {
+      key: base.key,
+      priceId,
+      amountCents,
+      amountMajor: Math.round(amountCents) / 100,
+      currency,
+      durationDays: base.durationDays,
+      billingUnit: base.billingUnit,
+    };
+  });
+
+  return {
+    featuredPackageEnabled,
+    featuredEventOptions,
+    boostOptions,
+  };
+}
 
 @Component({
   selector: 'app-pricing-more-options',
@@ -78,209 +219,127 @@ import {
         [hidden]="!expanded()"
         data-testid="pricing-more-options-panel"
       >
-        <!-- Lightweight Loading State (no unverified fallback prices displayed while retrieving) -->
-        <div
-          *ngIf="loading() && !liveCatalog()"
-          class="pmo-loading"
-          role="status"
-          aria-live="polite"
-          data-testid="more-options-loading"
-        >
-          <span class="pmo-spinner" aria-hidden="true"></span>
-          <span>{{ 'PORTAL.MOBILE_LANDING.MORE_OPTIONS_LOADING' | translate }}</span>
-        </div>
-
-        <ng-container *ngIf="liveCatalog() as cat">
-          <!-- 1. ONE-TIME EVENT (Authoritative Featured Event Package) -->
-          <article class="pmo-card" data-testid="more-options-one-time-event">
-            <div class="pmo-card-header">
-              <span class="pmo-badge pmo-badge--one-time" data-testid="more-options-one-time-badge">
-                {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_BADGE' | translate }}
-              </span>
-              <h3 class="pmo-card-title">
-                {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_TITLE' | translate }}
-              </h3>
-              <p class="pmo-card-lead">
-                {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_DESC' | translate }}
-              </p>
-            </div>
-
-            <p class="pmo-card-benefits">
-              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_BENEFITS' | translate }}
+        <!-- 1. ONE-TIME EVENT -->
+        <article class="pmo-card" data-testid="more-options-one-time-event">
+          <div class="pmo-card-header">
+            <span class="pmo-badge pmo-badge--one-time" data-testid="more-options-one-time-badge">
+              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_BADGE' | translate }}
+            </span>
+            <h3 class="pmo-card-title">
+              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_TITLE' | translate }}
+            </h3>
+            <p class="pmo-card-lead">
+              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_DESC' | translate }}
             </p>
+          </div>
 
-            <!-- Verified Active Featured Event Package Duration & Price Options (4 / 8 / 12 Weeks) -->
+          <p class="pmo-card-benefits">
+            {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_BENEFITS' | translate }}
+          </p>
+
+          <div
+            *ngIf="catalog().featuredPackageEnabled"
+            class="pmo-tier-grid"
+            data-testid="more-options-featured-tiers"
+          >
             <div
-              *ngIf="isOneTimePurchasable()"
-              class="pmo-tier-grid"
-              data-testid="more-options-featured-tiers"
+              *ngFor="let opt of catalog().featuredEventOptions"
+              class="pmo-tier-tile"
+              [attr.data-testid]="'more-options-featured-weeks-' + opt.weeks"
             >
-              <div
-                *ngFor="let opt of cat.featuredEventOptions"
-                class="pmo-tier-tile"
-                [attr.data-testid]="'more-options-featured-weeks-' + opt.weeks"
-              >
-                <span class="pmo-tier-duration">
-                  {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_WEEKS_TITLE' | translate: { weeks: opt.weeks } }}
-                </span>
-                <strong class="pmo-tier-price">{{ formatMoney(opt.amountMajor, opt.currency) }}</strong>
-                <span class="pmo-tier-meta">
-                  {{
-                    (opt.months === 1
-                      ? 'PORTAL.MOBILE_LANDING.ONE_TIME_MONTH_ONE'
-                      : 'PORTAL.MOBILE_LANDING.ONE_TIME_MONTHS'
-                    ) | translate: { months: opt.months }
-                  }}
-                </span>
+              <span class="pmo-tier-duration">
+                {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_WEEKS_TITLE' | translate: { weeks: opt.weeks } }}
+              </span>
+              <strong class="pmo-tier-price">{{ formatMoney(opt.amountMajor, opt.currency) }}</strong>
+              <span class="pmo-tier-meta">
+                {{
+                  (opt.months === 1
+                    ? 'PORTAL.MOBILE_LANDING.ONE_TIME_MONTH_ONE'
+                    : 'PORTAL.MOBILE_LANDING.ONE_TIME_MONTHS'
+                  ) | translate: { months: opt.months }
+                }}
+              </span>
+            </div>
+          </div>
+
+          <p
+            *ngIf="!catalog().featuredPackageEnabled"
+            class="pmo-unavailable"
+            data-testid="more-options-one-time-unavailable"
+          >
+            {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_UNAVAILABLE' | translate }}
+          </p>
+
+          <p class="pmo-footnote">
+            {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_ELIGIBILITY' | translate }}
+          </p>
+
+          <div class="pmo-actions" *ngIf="catalog().featuredPackageEnabled">
+            <button
+              type="button"
+              class="pmo-action-btn"
+              data-testid="more-options-one-time-register-btn"
+              (click)="startOneTimeEventRegistration()"
+            >
+              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_CTA' | translate }}
+            </button>
+            <button
+              type="button"
+              class="pmo-inline-link"
+              data-testid="more-options-one-time-login-btn"
+              (click)="signInForOneTimeEvent()"
+            >
+              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_PARTNER_LOGIN' | translate }}
+            </button>
+          </div>
+        </article>
+
+        <!-- 2. BOOST YOUR VISIBILITY -->
+        <article class="pmo-card" data-testid="more-options-boosts">
+          <div class="pmo-card-header">
+            <span class="pmo-badge pmo-badge--subscriber" data-testid="more-options-boosts-badge">
+              {{ 'PORTAL.MOBILE_LANDING.BOOST_SECTION_BADGE' | translate }}
+            </span>
+            <h3 class="pmo-card-title">
+              {{ 'PORTAL.MOBILE_LANDING.BOOST_SECTION_TITLE' | translate }}
+            </h3>
+            <p class="pmo-card-lead">
+              {{ 'PORTAL.MOBILE_LANDING.BOOST_SECTION_DESC' | translate }}
+            </p>
+          </div>
+
+          <ul class="pmo-boost-list" data-testid="more-options-boost-items">
+            <li
+              *ngFor="let boost of catalog().boostOptions"
+              class="pmo-boost-item"
+              [attr.data-testid]="'more-options-boost-' + boost.key"
+            >
+              <div class="pmo-boost-top">
+                <strong class="pmo-boost-name">{{ boostTitleKey(boost) | translate }}</strong>
+                <span class="pmo-boost-price">{{ formatBoostPrice(boost) }}</span>
               </div>
-            </div>
-
-            <!-- Verification Error State (Stripe or Directus settings unreachable) -->
-            <div
-              *ngIf="hasOneTimeVerificationError()"
-              class="pmo-verify-alert"
-              role="alert"
-              data-testid="more-options-one-time-verify-error"
-            >
-              <p class="pmo-verify-msg">
-                {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_VERIFY_ERROR' | translate }}
-              </p>
-              <button
-                type="button"
-                class="pmo-retry-btn"
-                data-testid="more-options-one-time-retry-btn"
-                [disabled]="loading()"
-                (click)="retryCatalog()"
-              >
-                <span *ngIf="loading()" class="pmo-spinner pmo-spinner--sm" aria-hidden="true"></span>
-                {{ 'PORTAL.MOBILE_LANDING.MORE_OPTIONS_RETRY' | translate }}
-              </button>
-            </div>
-
-            <!-- Verified Disabled / No Active Prices State -->
-            <p
-              *ngIf="!hasOneTimeVerificationError() && !isOneTimePurchasable()"
-              class="pmo-unavailable"
-              data-testid="more-options-one-time-unavailable"
-              role="status"
-            >
-              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_UNAVAILABLE' | translate }}
-            </p>
-
-            <p class="pmo-footnote">
-              {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_ELIGIBILITY' | translate }}
-            </p>
-
-            <div class="pmo-actions">
-              <button
-                type="button"
-                class="pmo-action-btn"
-                data-testid="more-options-one-time-register-btn"
-                [disabled]="!isOneTimePurchasable() || loading() || navigating()"
-                [attr.aria-disabled]="!isOneTimePurchasable() || loading() || navigating()"
-                (click)="startOneTimeEventRegistration()"
-              >
-                {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_CTA' | translate }}
-              </button>
-              <button
-                *ngIf="isOneTimePurchasable()"
-                type="button"
-                class="pmo-inline-link"
-                data-testid="more-options-one-time-login-btn"
-                [disabled]="loading() || navigating()"
-                (click)="signInForOneTimeEvent()"
-              >
-                {{ 'PORTAL.MOBILE_LANDING.ONE_TIME_PARTNER_LOGIN' | translate }}
-              </button>
-            </div>
-          </article>
-
-          <!-- 2. BOOST YOUR VISIBILITY (Authoritative Promotional Boosts & Add-Ons) -->
-          <article class="pmo-card" data-testid="more-options-boosts">
-            <div class="pmo-card-header">
-              <span class="pmo-badge pmo-badge--subscriber" data-testid="more-options-boosts-badge">
-                {{ 'PORTAL.MOBILE_LANDING.BOOST_SECTION_BADGE' | translate }}
+              <span class="pmo-boost-meta">
+                {{ boostMetaKey(boost) | translate: { days: boost.durationDays } }}
               </span>
-              <h3 class="pmo-card-title">
-                {{ 'PORTAL.MOBILE_LANDING.BOOST_SECTION_TITLE' | translate }}
-              </h3>
-              <p class="pmo-card-lead">
-                {{ 'PORTAL.MOBILE_LANDING.BOOST_SECTION_DESC' | translate }}
-              </p>
-            </div>
+              <p class="pmo-boost-desc">{{ boostDescKey(boost) | translate }}</p>
+            </li>
+          </ul>
 
-            <!-- Verified Active Boost & Add-On Items (Isolated from Directus settings failure) -->
-            <ul
-              *ngIf="isBoostsPurchasable()"
-              class="pmo-boost-list"
-              data-testid="more-options-boost-items"
+          <p class="pmo-footnote">
+            {{ 'PORTAL.MOBILE_LANDING.BOOST_ELIGIBILITY' | translate }}
+          </p>
+
+          <div class="pmo-actions">
+            <button
+              type="button"
+              class="pmo-inline-link"
+              data-testid="more-options-boosts-login-btn"
+              (click)="signInForBoosts()"
             >
-              <li
-                *ngFor="let boost of cat.boostOptions"
-                class="pmo-boost-item"
-                [attr.data-testid]="'more-options-boost-' + boost.key"
-              >
-                <div class="pmo-boost-top">
-                  <strong class="pmo-boost-name">{{ boostTitleKey(boost) | translate }}</strong>
-                  <span class="pmo-boost-price">{{ formatBoostPrice(boost) }}</span>
-                </div>
-                <span class="pmo-boost-meta">
-                  {{ boostMetaKey(boost) | translate: { days: boost.durationDays } }}
-                </span>
-                <p class="pmo-boost-desc">{{ boostDescKey(boost) | translate }}</p>
-              </li>
-            </ul>
-
-            <!-- Stripe Verification Error State -->
-            <div
-              *ngIf="hasBoostsVerificationError()"
-              class="pmo-verify-alert"
-              role="alert"
-              data-testid="more-options-boosts-verify-error"
-            >
-              <p class="pmo-verify-msg">
-                {{ 'PORTAL.MOBILE_LANDING.BOOST_VERIFY_ERROR' | translate }}
-              </p>
-              <button
-                type="button"
-                class="pmo-retry-btn"
-                data-testid="more-options-boosts-retry-btn"
-                [disabled]="loading()"
-                (click)="retryCatalog()"
-              >
-                <span *ngIf="loading()" class="pmo-spinner pmo-spinner--sm" aria-hidden="true"></span>
-                {{ 'PORTAL.MOBILE_LANDING.MORE_OPTIONS_RETRY' | translate }}
-              </button>
-            </div>
-
-            <!-- Verified No Active Boost Prices State -->
-            <p
-              *ngIf="!hasBoostsVerificationError() && !isBoostsPurchasable()"
-              class="pmo-unavailable"
-              data-testid="more-options-boosts-unavailable"
-              role="status"
-            >
-              {{ 'PORTAL.MOBILE_LANDING.BOOST_UNAVAILABLE' | translate }}
-            </p>
-
-            <p class="pmo-footnote">
-              {{ 'PORTAL.MOBILE_LANDING.BOOST_ELIGIBILITY' | translate }}
-            </p>
-
-            <div class="pmo-actions">
-              <button
-                type="button"
-                class="pmo-inline-link"
-                data-testid="more-options-boosts-login-btn"
-                [disabled]="!isBoostsPurchasable() || loading() || navigating()"
-                [attr.aria-disabled]="!isBoostsPurchasable() || loading() || navigating()"
-                (click)="signInForBoosts()"
-              >
-                {{ 'PORTAL.MOBILE_LANDING.BOOST_PARTNER_LOGIN' | translate }}
-              </button>
-            </div>
-          </article>
-        </ng-container>
+              {{ 'PORTAL.MOBILE_LANDING.BOOST_PARTNER_LOGIN' | translate }}
+            </button>
+          </div>
+        </article>
       </div>
     </div>
   `,
@@ -418,7 +477,7 @@ import {
         transform: rotate(180deg);
       }
 
-      /* ── Panel, Loading & Verification Alerts ───────────────────── */
+      /* ── Panel ──────────────────────────────────────────────────── */
       .pmo-panel {
         padding: 4px 14px 14px;
         display: flex;
@@ -428,105 +487,6 @@ import {
 
       .pmo-panel[hidden] {
         display: none !important;
-      }
-
-      .pmo-loading {
-        display: flex;
-        align-items: center;
-        gap: 9px;
-        padding: 12px 10px;
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      .pmo-shell--light .pmo-loading {
-        color: var(--vamo-web-muted, #475569);
-      }
-
-      .pmo-shell--dark .pmo-loading {
-        color: rgba(255, 255, 255, 0.82);
-      }
-
-      .pmo-spinner {
-        width: 16px;
-        height: 16px;
-        border-radius: 50%;
-        border: 2px solid rgba(254, 57, 127, 0.24);
-        border-top-color: var(--vamo-web-pink, #fe397f);
-        animation: pmoSpin 0.75s linear infinite;
-        flex-shrink: 0;
-      }
-
-      .pmo-spinner--sm {
-        width: 13px;
-        height: 13px;
-      }
-
-      @keyframes pmoSpin {
-        to {
-          transform: rotate(360deg);
-        }
-      }
-
-      .pmo-verify-alert {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px 12px;
-        padding: 10px 12px;
-        border-radius: 10px;
-        box-sizing: border-box;
-      }
-
-      .pmo-shell--light .pmo-verify-alert {
-        background: #fff7ed;
-        border: 1px solid #fed7aa;
-        color: #9a3412;
-      }
-
-      .pmo-shell--dark .pmo-verify-alert {
-        background: rgba(251, 146, 60, 0.14);
-        border: 1px solid rgba(251, 146, 60, 0.35);
-        color: #fed7aa;
-      }
-
-      .pmo-verify-msg {
-        margin: 0;
-        font-size: 12.2px;
-        font-weight: 600;
-        line-height: 1.4;
-        flex: 1 1 180px;
-      }
-
-      .pmo-retry-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 6px 12px;
-        border-radius: 999px;
-        font-family: inherit;
-        font-size: 12px;
-        font-weight: 700;
-        cursor: pointer;
-        flex-shrink: 0;
-      }
-
-      .pmo-shell--light .pmo-retry-btn {
-        background: #ffffff;
-        border: 1px solid #fdba74;
-        color: #9a3412;
-      }
-
-      .pmo-shell--dark .pmo-retry-btn {
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.25);
-        color: #ffffff;
-      }
-
-      .pmo-retry-btn:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
       }
 
       /* ── Option Cards ───────────────────────────────────────────── */
@@ -852,8 +812,7 @@ import {
         transition:
           background-color 0.15s ease,
           border-color 0.15s ease,
-          color 0.15s ease,
-          opacity 0.15s ease;
+          color 0.15s ease;
       }
 
       .pmo-shell--light .pmo-action-btn {
@@ -862,7 +821,7 @@ import {
         color: var(--vamo-web-pink, #fe397f);
       }
 
-      .pmo-shell--light .pmo-action-btn:hover:not(:disabled) {
+      .pmo-shell--light .pmo-action-btn:hover {
         background: #fff1f7;
       }
 
@@ -872,13 +831,8 @@ import {
         color: #ffffff;
       }
 
-      .pmo-shell--dark .pmo-action-btn:hover:not(:disabled) {
+      .pmo-shell--dark .pmo-action-btn:hover {
         background: rgba(254, 57, 127, 0.28);
-      }
-
-      .pmo-action-btn:disabled {
-        opacity: 0.48;
-        cursor: not-allowed;
       }
 
       .pmo-inline-link {
@@ -901,13 +855,8 @@ import {
         color: #ff80b5;
       }
 
-      .pmo-inline-link:hover:not(:disabled) {
+      .pmo-inline-link:hover {
         text-decoration: underline;
-      }
-
-      .pmo-inline-link:disabled {
-        opacity: 0.48;
-        cursor: not-allowed;
       }
     `,
   ],
@@ -922,40 +871,12 @@ export class PricingMoreOptionsComponent {
   @Output() expandedChange = new EventEmitter<boolean>();
 
   readonly expanded = signal<boolean>(false);
-  readonly loading = signal<boolean>(false);
-  readonly navigating = signal<boolean>(false);
   readonly liveCatalog = signal<PublicAdditionalOptionsCatalog | null>(null);
+  readonly catalog = computed<PublicAdditionalOptionsCatalog>(
+    () => this.liveCatalog() ?? resolvePublicAdditionalOptionsCatalog(null, null, true),
+  );
 
-  readonly hasOneTimeVerificationError = computed<boolean>(() => {
-    const cat = this.liveCatalog();
-    if (!cat) return false;
-    return !cat.stripeVerified || !cat.settingsVerified;
-  });
-
-  readonly isOneTimePurchasable = computed<boolean>(() => {
-    const cat = this.liveCatalog();
-    if (!cat) return false;
-    return (
-      cat.stripeVerified &&
-      cat.settingsVerified &&
-      cat.featuredPackageEnabled &&
-      cat.featuredEventOptions.length > 0
-    );
-  });
-
-  readonly hasBoostsVerificationError = computed<boolean>(() => {
-    const cat = this.liveCatalog();
-    if (!cat) return false;
-    return !cat.stripeVerified;
-  });
-
-  readonly isBoostsPurchasable = computed<boolean>(() => {
-    const cat = this.liveCatalog();
-    if (!cat) return false;
-    return cat.stripeVerified && cat.boostOptions.length > 0;
-  });
-
-  private expandTracked = false;
+  private catalogRequested = false;
 
   get panelId(): string {
     return this.surface === 'light'
@@ -969,62 +890,56 @@ export class PricingMoreOptionsComponent {
     this.expandedChange.emit(next);
 
     if (next) {
-      if (!this.expandTracked) {
-        this.expandTracked = true;
-        emitBusinessConversionEvent('business_more_options_expand', {
-          target_id: `more_options_toggle_${this.surface}`,
-          lang: this.i18n.lang(),
-          page_path: '/',
-          allowWithoutPriorContext: true,
-        });
-      }
-      if (!this.liveCatalog()) {
-        void this.loadCatalog();
-      }
+      void this.loadLiveCatalogOnce();
     }
   }
 
-  async retryCatalog(): Promise<void> {
-    await this.loadCatalog();
-  }
-
-  async loadCatalog(): Promise<void> {
-    if (this.loading()) return;
-    this.loading.set(true);
-
-    if (typeof this.stripeService?.getPublicAdditionalOptionsCatalog !== 'function') {
-      this.liveCatalog.set({
-        stripeVerified: false,
-        settingsVerified: false,
-        featuredPackageEnabled: false,
-        featuredEventOptions: [],
-        boostOptions: [],
-      });
-      this.loading.set(false);
-      return;
-    }
+  async loadLiveCatalogOnce(): Promise<void> {
+    if (this.catalogRequested) return;
+    this.catalogRequested = true;
 
     try {
-      const resolved = await this.stripeService.getPublicAdditionalOptionsCatalog();
+      const flowId = runtimeConfig.stripeGetAddonPricesFlow;
+      const baseUrl = (runtimeConfig.directusUrl || '').replace(/\/+$/, '');
+      const [rawFlowPrices, addonPlans, enabledFlag] = await Promise.all([
+        flowId && baseUrl && typeof fetch === 'function'
+          ? fetch(`${baseUrl}/flows/trigger/${flowId}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: '{}',
+            })
+              .then((res) => (res.ok ? res.json() : null))
+              .then((json) => {
+                const body = json?.data ?? json;
+                return Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : null;
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+        typeof this.stripeService?.getAddonPrices === 'function'
+          ? this.stripeService.getAddonPrices().catch(() => null)
+          : Promise.resolve(null),
+        directusClient
+          .request(
+            readItems('settings' as any, {
+              limit: 1,
+              fields: ['featured_package_enabled'],
+              sort: ['id'],
+            } as any),
+          )
+          .then((result: any) => {
+            const row: any = Array.isArray(result) ? result[0] : result;
+            return typeof row?.featured_package_enabled === 'boolean'
+              ? row.featured_package_enabled
+              : true;
+          })
+          .catch(() => true),
+      ]);
+
       this.liveCatalog.set(
-        resolved ?? {
-          stripeVerified: false,
-          settingsVerified: false,
-          featuredPackageEnabled: false,
-          featuredEventOptions: [],
-          boostOptions: [],
-        },
+        resolvePublicAdditionalOptionsCatalog(rawFlowPrices, addonPlans, enabledFlag),
       );
     } catch {
-      this.liveCatalog.set({
-        stripeVerified: false,
-        settingsVerified: false,
-        featuredPackageEnabled: false,
-        featuredEventOptions: [],
-        boostOptions: [],
-      });
-    } finally {
-      this.loading.set(false);
+      // Keep existing baseline prices prior to hydration or when offline
     }
   }
 
@@ -1061,7 +976,7 @@ export class PricingMoreOptionsComponent {
     return 'PORTAL.MOBILE_LANDING.BOOST_SINGLE_POST_DESC';
   }
 
-  private buildNonPromoPreservedParams(): Record<string, string> {
+  private buildPreservedParams(): Record<string, string> {
     const raw = { ...(this.route.snapshot?.queryParams || {}) } as Record<string, unknown>;
     const cleaned: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw)) {
@@ -1077,94 +992,52 @@ export class PricingMoreOptionsComponent {
   }
 
   async startOneTimeEventRegistration(): Promise<void> {
-    if (!this.isOneTimePurchasable() || this.loading() || this.navigating()) {
-      return;
-    }
-    this.navigating.set(true);
-    try {
-      // Safeguard: never apply first-month-free subscription offer (`Vamo_go`) to one-time event purchases
-      clearFirstMonthFreePromoIfSaved();
-      clearSavedPlanSelection();
-      setSavedFeaturedPackageIntent(true);
-      ensurePortalLandingAcquisitionContext(
-        this.surface === 'light' ? 'portal_mobile_landing' : 'portal_desktop_landing',
-        this.i18n.lang(),
-      );
+    ensurePortalLandingAcquisitionContext(
+      this.surface === 'light' ? 'portal_mobile_landing' : 'portal_desktop_landing',
+      this.i18n.lang(),
+    );
 
-      emitBusinessConversionEvent('business_one_time_event_click', {
-        target_id: `one_time_event_register_${this.surface}`,
-        lang: this.i18n.lang(),
-        page_path: '/',
-        allowWithoutPriorContext: true,
-      });
+    emitBusinessConversionEvent('business_plan_link_click', {
+      target_id: `one_time_event_register_${this.surface}`,
+      lang: this.i18n.lang(),
+      page_path: '/',
+      allowWithoutPriorContext: true,
+    });
 
-      const nextParams = {
-        ...this.buildNonPromoPreservedParams(),
-        package: 'featured',
-      };
-
-      await this.router.navigate(['/register'], {
-        queryParams: nextParams,
-      });
-    } finally {
-      this.navigating.set(false);
-    }
+    await this.router.navigate(['/register'], {
+      queryParams: this.buildPreservedParams(),
+    });
   }
 
   async signInForOneTimeEvent(): Promise<void> {
-    if (!this.isOneTimePurchasable() || this.loading() || this.navigating()) {
-      return;
-    }
-    this.navigating.set(true);
-    try {
-      clearFirstMonthFreePromoIfSaved();
-      clearSavedPlanSelection();
+    emitBusinessConversionEvent('business_login_click', {
+      target_id: `one_time_event_login_${this.surface}`,
+      lang: this.i18n.lang(),
+      page_path: '/',
+      allowWithoutPriorContext: true,
+    });
 
-      emitBusinessConversionEvent('business_one_time_event_click', {
-        target_id: `one_time_event_login_${this.surface}`,
-        lang: this.i18n.lang(),
-        page_path: '/',
-        allowWithoutPriorContext: true,
-      });
-
-      const nextParams = {
-        ...this.buildNonPromoPreservedParams(),
+    await this.router.navigate(['/login'], {
+      queryParams: {
+        ...this.buildPreservedParams(),
         returnUrl: '/app/billing?package=featured',
-      };
-
-      await this.router.navigate(['/login'], {
-        queryParams: nextParams,
-      });
-    } finally {
-      this.navigating.set(false);
-    }
+      },
+    });
   }
 
   async signInForBoosts(): Promise<void> {
-    if (!this.isBoostsPurchasable() || this.loading() || this.navigating()) {
-      return;
-    }
-    this.navigating.set(true);
-    try {
-      clearFirstMonthFreePromoIfSaved();
+    emitBusinessConversionEvent('business_login_click', {
+      target_id: `boost_partner_login_${this.surface}`,
+      lang: this.i18n.lang(),
+      page_path: '/',
+      allowWithoutPriorContext: true,
+    });
 
-      emitBusinessConversionEvent('business_boost_login_click', {
-        target_id: `boost_partner_login_${this.surface}`,
-        lang: this.i18n.lang(),
-        page_path: '/',
-        allowWithoutPriorContext: true,
-      });
-
-      const nextParams = {
-        ...this.buildNonPromoPreservedParams(),
+    await this.router.navigate(['/login'], {
+      queryParams: {
+        ...this.buildPreservedParams(),
         returnUrl: '/app/promotions',
-      };
-
-      await this.router.navigate(['/login'], {
-        queryParams: nextParams,
-      });
-    } finally {
-      this.navigating.set(false);
-    }
+      },
+    });
   }
 }

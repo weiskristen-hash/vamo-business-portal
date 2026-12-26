@@ -15,9 +15,7 @@ import {
   BoostAvailability,
   SavedPaymentMethod,
   PromoResult,
-  classifyAuthoritativeAddonKey,
 } from '../../core/services/stripe.service';
-import { isFirstMonthFreeSubscriptionOnlyPromo } from '../../core/utils/promo-code.util';
 import { VamoEvent, Area } from '../../core/models/event.model';
 import type { Stripe, StripeElements } from '@stripe/stripe-js';
 
@@ -122,7 +120,7 @@ interface PartialSuccessState {
             </div>
             <div class="overview-details">
               <div class="overview-header-row">
-                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.MAIN_BANNER_TITLE' | translate }}<ng-container *ngIf="mainBannerDisplayPrice() as mbPrice"> · {{ mbPrice }}</ng-container></h3>
+                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.MAIN_BANNER_TITLE' | translate }} · {{ mainBannerDisplayPrice() }}</h3>
               </div>
               <p class="overview-desc">{{ 'PORTAL.PROMOTIONS.MAIN_BANNER_DESC' | translate }}</p>
             </div>
@@ -137,7 +135,7 @@ interface PartialSuccessState {
             </div>
             <div class="overview-details">
               <div class="overview-header-row">
-                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.WHATS_HOT_TITLE' | translate }}<ng-container *ngIf="whatsHotDisplayPrice() as whPrice"> · {{ whPrice }}</ng-container></h3>
+                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.WHATS_HOT_TITLE' | translate }} · {{ whatsHotDisplayPrice() }}</h3>
               </div>
               <p class="overview-desc">{{ 'PORTAL.PROMOTIONS.WHATS_HOT_DESC' | translate }}</p>
             </div>
@@ -1489,21 +1487,21 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   );
 
   mainBannerPrice = computed(() =>
-    this.addonPrices().find((p) => classifyAuthoritativeAddonKey(p) === 'main_banner')
+    this.addonPrices().find(p => this.normalize(p.name).includes('main banner'))
   );
 
   whatsHotPrice = computed(() =>
-    this.addonPrices().find((p) => classifyAuthoritativeAddonKey(p) === 'whats_hot')
+    this.addonPrices().find(p => this.normalize(p.name).includes('whats hot'))
   );
 
   mainBannerDisplayPrice = computed(() => {
     const mb = this.mainBannerPrice();
-    return mb ? this.formatPrice(mb.amount, mb.currency) : null;
+    return mb ? this.formatPrice(mb.amount, mb.currency) : '$30';
   });
 
   whatsHotDisplayPrice = computed(() => {
     const wh = this.whatsHotPrice();
-    return wh ? this.formatPrice(wh.amount, wh.currency) : null;
+    return wh ? this.formatPrice(wh.amount, wh.currency) : '$15';
   });
 
   mainBannerSlotsLeft = computed(() => {
@@ -1549,7 +1547,6 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   );
 
   isMainBannerDisabled = computed(() =>
-    !this.mainBannerPrice() ||
     this.selectedEventHasFeaturedPackage() ||
     this.selectedEventHasMainBanner() ||
     this.mainBannerFull() ||
@@ -1562,7 +1559,6 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   );
 
   isWhatsHotDisabled = computed(() =>
-    !this.whatsHotPrice() ||
     this.selectedEventHasWhatsHot() ||
     this.whatsHotFull() ||
     this.hasNoAreaError() ||
@@ -1985,10 +1981,6 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     this.couponError.set(null);
     this.promoResult.set(null);
     try {
-      if (isFirstMonthFreeSubscriptionOnlyPromo(code)) {
-        this.couponError.set(this.i18n.t('PORTAL.PROMOTIONS.COUPON_NOT_APPLICABLE'));
-        return;
-      }
       if (typeof (this.stripeService as any).validatePromoCode !== 'function') {
         this.couponError.set(this.i18n.t('PORTAL.PROMOTIONS.COUPON_ERROR'));
         return;
@@ -2001,10 +1993,6 @@ export class PromotionsComponent implements OnInit, OnDestroy {
       const result = singlePriceId
         ? await this.stripeService.validatePromoCode(code, singlePriceId)
         : await this.stripeService.validatePromoCode(code);
-      if (isFirstMonthFreeSubscriptionOnlyPromo(code, result)) {
-        this.couponError.set(this.i18n.t('PORTAL.PROMOTIONS.COUPON_NOT_APPLICABLE'));
-        return;
-      }
       const cleanPromoId = typeof result?.promoCodeId === 'string' ? result.promoCodeId.trim() : '';
       const targetCurrency = this.primaryCurrency().toLowerCase();
       const hasCurrencyMismatch = Boolean(
@@ -2087,9 +2075,6 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   }
 
   async proceedToPayment(): Promise<void> {
-    if (this.isProcessingPayment() || this.paymentActive()) {
-      return;
-    }
     const event = this.selectedEvent();
     if (!event) {
       this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_SELECT_EVENT' });

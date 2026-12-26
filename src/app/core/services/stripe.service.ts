@@ -7,7 +7,6 @@ import { I18nService } from '../i18n/i18n.service';
 import { CheckoutAuditService } from './checkout-audit.service';
 import { readItems } from '@directus/sdk';
 import { directusClient } from '../directus/directus-client';
-import { isFirstMonthFreeSubscriptionOnlyPromo } from '../utils/promo-code.util';
 
 export type CouponVerificationState =
   | 'not_applied'
@@ -303,8 +302,6 @@ export interface StripePlan {
 
 export type AddonType = 'single_post' | 'main_banner' | 'whats_hot';
 
-export type PublicBoostOptionKey = 'main_banner' | 'whats_hot' | 'single_post';
-
 export interface StripeAddonPlan {
   id: string;
   name: string;
@@ -313,8 +310,6 @@ export interface StripeAddonPlan {
   currency: string;
   interval?: string;
   productName?: string;
-  productId?: string | null;
-  addonKey?: PublicBoostOptionKey | null;
 }
 
 export interface BoostAvailabilitySlot {
@@ -717,279 +712,6 @@ export function getCanonicalTierFeatures(tier: 'starter' | 'basic' | 'advanced',
   return CANONICAL_TIER_FEATURES[tier]?.features ?? [];
 }
 
-export const AUTHORITATIVE_FEATURED_EVENT_PRODUCT_ID = 'prod_Vlubw4uSqTOOMn';
-
-export const AUTHORITATIVE_ADDON_PRODUCT_IDS: Readonly<Record<PublicBoostOptionKey, string>> = {
-  main_banner: 'prod_U9wYG5q2FswzWb',
-  whats_hot: 'prod_U9wXJmWoSk6Tc4',
-  single_post: 'prod_UAJqAO7BLExR2Q',
-} as const;
-
-export const SUPPORTED_FEATURED_EVENT_WEEKS = [4, 8, 12] as const;
-export type SupportedFeaturedEventWeeks = (typeof SUPPORTED_FEATURED_EVENT_WEEKS)[number];
-
-const ADDON_PRODUCT_ID_TO_KEY: ReadonlyMap<string, PublicBoostOptionKey> = new Map([
-  [AUTHORITATIVE_ADDON_PRODUCT_IDS.main_banner, 'main_banner'],
-  [AUTHORITATIVE_ADDON_PRODUCT_IDS.whats_hot, 'whats_hot'],
-  [AUTHORITATIVE_ADDON_PRODUCT_IDS.single_post, 'single_post'],
-]);
-
-const ADDON_ORDER: readonly PublicBoostOptionKey[] = ['main_banner', 'whats_hot', 'single_post'];
-
-export interface PublicFeaturedEventOptionSummary {
-  months: 1 | 2 | 3;
-  weeks: SupportedFeaturedEventWeeks;
-  priceId: string;
-  productId: string | null;
-  amountCents: number;
-  amountMajor: number;
-  currency: string;
-}
-
-export interface PublicBoostOptionSummary {
-  key: PublicBoostOptionKey;
-  priceId: string;
-  productId: string | null;
-  amountCents: number;
-  amountMajor: number;
-  currency: string;
-  durationDays: number;
-  billingUnit: 'week' | 'one_time';
-}
-
-export interface PublicAdditionalOptionsCatalog {
-  stripeVerified: boolean;
-  settingsVerified: boolean;
-  featuredPackageEnabled: boolean;
-  featuredEventOptions: PublicFeaturedEventOptionSummary[];
-  boostOptions: PublicBoostOptionSummary[];
-}
-
-function normalizeExactCatalogName(raw: unknown): string {
-  return String(raw ?? '')
-    .toLowerCase()
-    .replace(/[\u2018\u2019'`]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-function extractStripeProductId(raw: any): string | null {
-  if (!raw || typeof raw !== 'object') return null;
-  if (typeof raw.productId === 'string' && raw.productId.trim()) {
-    return raw.productId.trim();
-  }
-  if (typeof raw.product === 'string' && raw.product.trim()) {
-    return raw.product.trim();
-  }
-  if (raw.product && typeof raw.product === 'object' && typeof raw.product.id === 'string' && raw.product.id.trim()) {
-    return raw.product.id.trim();
-  }
-  return null;
-}
-
-function isValidActiveOneTimeStripePrice(raw: any): boolean {
-  if (!raw || typeof raw !== 'object') return false;
-  if (raw.active !== true) return false;
-  if (raw.product && typeof raw.product === 'object' && raw.product.active === false) {
-    return false;
-  }
-  if (raw.recurring || raw.type === 'recurring') return false;
-  if (raw.type && raw.type !== 'one_time') return false;
-  if (typeof raw.id !== 'string' || !raw.id.trim()) return false;
-  if (typeof raw.unit_amount !== 'number' || !Number.isFinite(raw.unit_amount) || raw.unit_amount <= 0) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Classifies a one-time add-on / boost price deterministically using verified Stripe
- * Product IDs or explicit addon metadata (`vamo_addon` / `addon_type`).
- * Avoids ambiguous substring matching; exact full-title matching is permitted only
- * when `productId` is absent (e.g. unit-test mocks without expanded product IDs).
- */
-export function classifyAuthoritativeAddonKey(raw: any): PublicBoostOptionKey | null {
-  if (!raw || typeof raw !== 'object') return null;
-  if (raw.addonKey === 'main_banner' || raw.addonKey === 'whats_hot' || raw.addonKey === 'single_post') {
-    return raw.addonKey;
-  }
-  if (raw.metadata?.vamo_package) {
-    return null;
-  }
-
-  const explicitMeta = String(
-    raw.metadata?.vamo_addon ??
-      raw.metadata?.addon_type ??
-      (raw.product && typeof raw.product === 'object'
-        ? (raw.product.metadata?.vamo_addon ?? raw.product.metadata?.addon_type)
-        : '') ??
-      '',
-  )
-    .trim()
-    .toLowerCase();
-  if (explicitMeta === 'main_banner' || explicitMeta === 'whats_hot' || explicitMeta === 'single_post') {
-    return explicitMeta;
-  }
-
-  const productId = extractStripeProductId(raw);
-  if (productId) {
-    return ADDON_PRODUCT_ID_TO_KEY.get(productId) ?? null;
-  }
-
-  const exactName = normalizeExactCatalogName(
-    (raw.product && typeof raw.product === 'object' ? raw.product.name : null) ??
-      raw.productName ??
-      raw.name ??
-      '',
-  );
-  if (exactName === 'main banner') return 'main_banner';
-  if (exactName === 'whats hot') return 'whats_hot';
-  if (exactName === 'single post add on' || exactName === 'single post addon') return 'single_post';
-  return null;
-}
-
-function classifyAuthoritativeFeaturedEventWeeks(raw: any): SupportedFeaturedEventWeeks | null {
-  if (!isValidActiveOneTimeStripePrice(raw)) return null;
-  if (raw.metadata?.vamo_package !== 'featured_event') return null;
-
-  const productId = extractStripeProductId(raw);
-  const productPkgMeta =
-    raw.product && typeof raw.product === 'object' ? raw.product.metadata?.package_type : undefined;
-  if (
-    productId &&
-    productId !== AUTHORITATIVE_FEATURED_EVENT_PRODUCT_ID &&
-    productPkgMeta !== 'featured_event'
-  ) {
-    return null;
-  }
-
-  const weeks = Number(raw.metadata?.weeks);
-  if (weeks === 4 || weeks === 8 || weeks === 12) {
-    return weeks;
-  }
-  return null;
-}
-
-export interface ResolvePublicCatalogOptions {
-  stripeVerified?: boolean;
-  settingsVerified?: boolean;
-  featuredPackageEnabled?: boolean;
-}
-
-/**
- * Resolves public One-Time Event (Featured Event Package) and Promotional Boost / Add-On
- * options strictly from verified active `STRIPE_GET_ADDON_PRICES_FLOW` Stripe records
- * and verified Directus `settings.featured_package_enabled`.
- *
- * - Never returns hardcoded fallback prices when Stripe fails or a price/product is inactive.
- * - Never assumes `featuredPackageEnabled = true` when Directus `settings` cannot be verified.
- * - Preserves unaffected products/durations when an individual product or Directus check fails.
- */
-export function resolvePublicAdditionalOptionsCatalog(
-  rawStripePrices?: readonly any[] | null,
-  optionsOrEnabled: ResolvePublicCatalogOptions | boolean = {},
-): PublicAdditionalOptionsCatalog {
-  const opts: ResolvePublicCatalogOptions =
-    typeof optionsOrEnabled === 'boolean'
-      ? {
-          stripeVerified: Array.isArray(rawStripePrices),
-          settingsVerified: true,
-          featuredPackageEnabled: optionsOrEnabled,
-        }
-      : optionsOrEnabled;
-
-  const stripeVerified = opts.stripeVerified === true && Array.isArray(rawStripePrices);
-  const settingsVerified = opts.settingsVerified === true;
-  const featuredPackageEnabled = settingsVerified && opts.featuredPackageEnabled === true;
-
-  if (!stripeVerified || !Array.isArray(rawStripePrices)) {
-    return {
-      stripeVerified: false,
-      settingsVerified,
-      featuredPackageEnabled,
-      featuredEventOptions: [],
-      boostOptions: [],
-    };
-  }
-
-  const activeOneTime = rawStripePrices.filter(isValidActiveOneTimeStripePrice);
-
-  const featuredByWeeks = new Map<SupportedFeaturedEventWeeks, any>();
-  for (const price of activeOneTime) {
-    const weeks = classifyAuthoritativeFeaturedEventWeeks(price);
-    if (!weeks) continue;
-    const prev = featuredByWeeks.get(weeks);
-    if (!prev) {
-      featuredByWeeks.set(weeks, price);
-      continue;
-    }
-    const defaultPriceId =
-      price.product && typeof price.product === 'object' ? price.product.default_price : null;
-    if (defaultPriceId && price.id === defaultPriceId) {
-      featuredByWeeks.set(weeks, price);
-    } else if ((Number(price.created) || 0) > (Number(prev.created) || 0)) {
-      featuredByWeeks.set(weeks, price);
-    }
-  }
-
-  const featuredEventOptions: PublicFeaturedEventOptionSummary[] = SUPPORTED_FEATURED_EVENT_WEEKS.filter((w) =>
-    featuredByWeeks.has(w),
-  ).map((weeks) => {
-    const live = featuredByWeeks.get(weeks)!;
-    const amountCents = Math.round(live.unit_amount);
-    return {
-      months: (weeks / 4) as 1 | 2 | 3,
-      weeks,
-      priceId: String(live.id).trim(),
-      productId: extractStripeProductId(live),
-      amountCents,
-      amountMajor: amountCents / 100,
-      currency: String(live.currency || 'usd').toLowerCase(),
-    };
-  });
-
-  const boostByKey = new Map<PublicBoostOptionKey, any>();
-  for (const price of activeOneTime) {
-    const key = classifyAuthoritativeAddonKey(price);
-    if (!key) continue;
-    const prev = boostByKey.get(key);
-    if (!prev) {
-      boostByKey.set(key, price);
-      continue;
-    }
-    const defaultPriceId =
-      price.product && typeof price.product === 'object' ? price.product.default_price : null;
-    if (defaultPriceId && price.id === defaultPriceId) {
-      boostByKey.set(key, price);
-    } else if ((Number(price.created) || 0) > (Number(prev.created) || 0)) {
-      boostByKey.set(key, price);
-    }
-  }
-
-  const boostOptions: PublicBoostOptionSummary[] = ADDON_ORDER.filter((k) => boostByKey.has(k)).map((key) => {
-    const live = boostByKey.get(key)!;
-    const amountCents = Math.round(live.unit_amount);
-    return {
-      key,
-      priceId: String(live.id).trim(),
-      productId: extractStripeProductId(live),
-      amountCents,
-      amountMajor: amountCents / 100,
-      currency: String(live.currency || 'usd').toLowerCase(),
-      durationDays: key === 'single_post' ? 30 : 7,
-      billingUnit: key === 'single_post' ? 'one_time' : 'week',
-    };
-  });
-
-  return {
-    stripeVerified: true,
-    settingsVerified,
-    featuredPackageEnabled,
-    featuredEventOptions,
-    boostOptions,
-  };
-}
-
 interface VerifiedPreviewSnapshot {
   priceId: string;
   subtotal: number;
@@ -1111,86 +833,24 @@ export class StripeService {
     const res = await this.flowPost(flowId, {});
     const stripeBody = res?.data ?? res;
     return (stripeBody?.data ?? stripeBody ?? [])
-      .filter((price: any) => isValidActiveOneTimeStripePrice(price) && !price.metadata?.vamo_package)
-      .sort((a: any, b: any) => a.unit_amount - b.unit_amount)
-      .map((price: any) => {
-        const productId = extractStripeProductId(price);
-        const addonKey = classifyAuthoritativeAddonKey(price);
-        const mapped: StripeAddonPlan = {
-          id: price.id,
-          name: price.product?.name ?? 'Add-On',
-          description: price.product?.description ?? '',
-          amount: price.unit_amount ?? 0,
-          currency: price.currency ?? 'usd',
-          interval: 'one_time',
-          productName: price.product?.name ?? 'Add-On',
-          ...(productId ? { productId, addonKey } : {}),
-        };
-        return { mapped, productId, addonKey };
-      })
-      .filter(({ mapped, productId, addonKey }: { mapped: StripeAddonPlan; productId: string | null; addonKey: PublicBoostOptionKey | null }) =>
-        !!mapped.id && (!productId || addonKey !== null),
+      .filter(
+        (price: any) =>
+          price.active &&
+          price.unit_amount > 0 &&
+          !price.recurring &&
+          !price.metadata?.vamo_package,
       )
-      .map(({ mapped }: { mapped: StripeAddonPlan }) => mapped);
-  }
-
-  private inFlightPublicCatalog: Promise<PublicAdditionalOptionsCatalog> | null = null;
-
-  /**
-   * Retrieves authoritative public One-Time Event (Featured Event Package) and Promotional
-   * Boost / Add-On pricing from `STRIPE_GET_ADDON_PRICES_FLOW` and `settings.featured_package_enabled`.
-   * Fails closed without unverified price fallbacks or assumed enabled state.
-   */
-  async getPublicAdditionalOptionsCatalog(): Promise<PublicAdditionalOptionsCatalog> {
-    if (this.inFlightPublicCatalog) {
-      return this.inFlightPublicCatalog;
-    }
-
-    const flowId = runtimeConfig.stripeGetAddonPricesFlow;
-    const execution = (async (): Promise<PublicAdditionalOptionsCatalog> => {
-      const [stripeOutcome, settingsOutcome] = await Promise.all([
-        flowId
-          ? this.flowPost(flowId, {})
-              .then((res) => {
-                const body = res?.data ?? res;
-                const list = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : null;
-                return { verified: Array.isArray(list), prices: list };
-              })
-              .catch(() => ({ verified: false, prices: null }))
-          : Promise.resolve({ verified: false, prices: null }),
-        directusClient
-          .request(
-            readItems('settings' as any, {
-              limit: 1,
-              fields: ['featured_package_enabled'],
-              sort: ['id'],
-            } as any),
-          )
-          .then((result: any) => {
-            const row: any = Array.isArray(result) ? result[0] : result;
-            if (typeof row?.featured_package_enabled === 'boolean') {
-              return { verified: true, enabled: row.featured_package_enabled };
-            }
-            return { verified: false, enabled: false };
-          })
-          .catch(() => ({ verified: false, enabled: false })),
-      ]);
-
-      return resolvePublicAdditionalOptionsCatalog(stripeOutcome.prices, {
-        stripeVerified: stripeOutcome.verified,
-        settingsVerified: settingsOutcome.verified,
-        featuredPackageEnabled: settingsOutcome.enabled,
-      });
-    })();
-
-    this.inFlightPublicCatalog = execution;
-    try {
-      return await execution;
-    } finally {
-      if (this.inFlightPublicCatalog === execution) {
-        this.inFlightPublicCatalog = null;
-      }
-    }
+      .sort((a: any, b: any) => a.unit_amount - b.unit_amount)
+      .map((price: any) => ({
+        id: price.id,
+        name: price.product?.name ?? 'Add-On',
+        description: price.product?.description ?? '',
+        amount: price.unit_amount ?? 0,
+        currency: price.currency ?? 'usd',
+        interval: 'one_time',
+        productName: price.product?.name ?? 'Add-On',
+      }))
+      .filter((p: StripeAddonPlan) => !!p.id);
   }
 
   async getBoostAvailability(areaId?: string | null): Promise<BoostAvailability> {
@@ -1255,9 +915,6 @@ export class StripeService {
     const flowId = runtimeConfig.stripeCreateAddonPaymentFlow;
     if (!flowId) {
       throw new Error('Boost payment flow is not configured.');
-    }
-    if (promotionCode && isFirstMonthFreeSubscriptionOnlyPromo(promotionCode)) {
-      throw new Error(this.i18n.t('PORTAL.BILLING.COUPON_NOT_APPLICABLE'));
     }
     const lockKey = `${priceId}:${type}:${providerId ?? ''}:${eventId ?? ''}:${scheduledStart ?? ''}:${promotionCode ?? ''}`;
     const existing = this.inFlightAddonPayments.get(lockKey);

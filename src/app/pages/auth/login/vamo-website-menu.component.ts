@@ -16,7 +16,6 @@ import { ActivatedRoute, RouterModule } from '@angular/router';
 import { I18nService, SupportedLang } from '../../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../../core/i18n/translate.pipe';
 import { getSavedAcquisitionContext } from '../../../core/utils/business-acquisition.util';
-import { isFirstMonthFreeSubscriptionOnlyPromo } from '../../../core/utils/promo-code.util';
 
 export const VAMO_MAIN_WEBSITE_ORIGIN = 'https://vamo-app.com';
 export const VAMO_OFFICIAL_INSTAGRAM_URL = 'https://www.instagram.com/vamo.dr/';
@@ -425,9 +424,6 @@ export class VamoWebsiteMenuComponent implements OnInit {
       const fromSaved = typeof rawSaved === 'string' ? rawSaved.trim() : '';
       const value = fromRoute || fromSaved;
       if (!value || url.searchParams.has(key)) {
-        continue;
-      }
-      if (key === 'promo' && isFirstMonthFreeSubscriptionOnlyPromo(value)) {
         continue;
       }
       url.searchParams.set(key, value);
