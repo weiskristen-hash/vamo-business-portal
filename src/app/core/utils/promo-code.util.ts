@@ -2,6 +2,9 @@ export const PENDING_PROMO_STORAGE_KEY = 'vamo_pending_promo_code';
 export const AUTO_APPLY_PROMO_STORAGE_KEY = 'vamo_auto_apply_promo_code';
 export const FIRST_MONTH_FREE_PROMO_CODE = 'Vamo_go';
 export const FIRST_MONTH_FREE_OFFER_SLUG = 'first_month_free';
+export const FIRST_MONTH_FREE_PROMO_CODE_IDS: ReadonlySet<string> = new Set([
+  'promo_1UY9f82aqrJCvAj3oufjJ81Z',
+]);
 export const MAX_PROMO_CODE_LENGTH = 64;
 
 /**
@@ -142,5 +145,53 @@ export function clearSavedPromoCode(): void {
     window.sessionStorage.removeItem(AUTO_APPLY_PROMO_STORAGE_KEY);
   } catch {
     // Ignore storage restrictions
+  }
+}
+
+/**
+ * Determines whether a code or validated coupon result belongs to the recurring
+ * first-month-free subscription offer (`Vamo_go` / repeating subscription coupon),
+ * which must never be applied to one-time event packages, single-post add-ons, or boosts.
+ */
+export function isFirstMonthFreeSubscriptionOnlyPromo(
+  code?: unknown,
+  promoMeta?: {
+    promoCodeId?: string | null;
+    name?: string | null;
+    duration?: string | null;
+  } | null,
+): boolean {
+  const cleanCode = sanitizePromoCode(code);
+  if (
+    cleanCode &&
+    (cleanCode.toLowerCase() === FIRST_MONTH_FREE_PROMO_CODE.toLowerCase() ||
+      FIRST_MONTH_FREE_PROMO_CODE_IDS.has(cleanCode))
+  ) {
+    return true;
+  }
+  const cleanId = typeof promoMeta?.promoCodeId === 'string' ? promoMeta.promoCodeId.trim() : '';
+  if (cleanId && FIRST_MONTH_FREE_PROMO_CODE_IDS.has(cleanId)) {
+    return true;
+  }
+  const cleanDuration = typeof promoMeta?.duration === 'string' ? promoMeta.duration.trim().toLowerCase() : '';
+  if (cleanDuration === 'repeating') {
+    return true;
+  }
+  const cleanName = typeof promoMeta?.name === 'string' ? promoMeta.name.trim().toLowerCase() : '';
+  if (cleanName === 'first month free' || cleanName === FIRST_MONTH_FREE_PROMO_CODE.toLowerCase()) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Clears the automatic `Vamo_go` subscription offer from sessionStorage when entering
+ * a one-time event or boost purchase workflow, while leaving any non-Vamo_go code untouched.
+ */
+export function clearFirstMonthFreePromoIfSaved(): void {
+  clearAutoApplyPromoCode();
+  const saved = getSavedPromoCode();
+  if (saved && saved.toLowerCase() === FIRST_MONTH_FREE_PROMO_CODE.toLowerCase()) {
+    clearSavedPromoCode();
   }
 }

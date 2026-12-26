@@ -20,11 +20,12 @@ import {
 import { PortalSeoService } from '../../../core/services/portal-seo.service';
 import { MobileBusinessLandingComponent } from './mobile-business-landing.component';
 import { VamoBusinessCategoriesComponent } from './vamo-business-categories.component';
+import { PricingMoreOptionsComponent } from './pricing-more-options.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, LanguageSelectorComponent, MobileBusinessLandingComponent, VamoBusinessCategoriesComponent],
+  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, LanguageSelectorComponent, MobileBusinessLandingComponent, VamoBusinessCategoriesComponent, PricingMoreOptionsComponent],
   template: `
     <div
       class="login-page"
@@ -97,6 +98,7 @@ import { VamoBusinessCategoriesComponent } from './vamo-business-categories.comp
                     <p style="color: rgba(255,255,255,.85); font-size: .76rem; line-height: 1.5; margin: 8px 0 0;">{{ ('PORTAL.LOGIN.PRICING_' + plan.insight) | translate }}</p>
                   </div>
                 </div>
+                <app-pricing-more-options surface="dark"></app-pricing-more-options>
               </section>
             </div>
           </div>

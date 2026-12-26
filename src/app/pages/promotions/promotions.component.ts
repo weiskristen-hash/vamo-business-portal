@@ -16,6 +16,7 @@ import {
   SavedPaymentMethod,
   PromoResult,
 } from '../../core/services/stripe.service';
+import { isFirstMonthFreeSubscriptionOnlyPromo } from '../../core/utils/promo-code.util';
 import { VamoEvent, Area } from '../../core/models/event.model';
 import type { Stripe, StripeElements } from '@stripe/stripe-js';
 
@@ -1981,6 +1982,10 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     this.couponError.set(null);
     this.promoResult.set(null);
     try {
+      if (isFirstMonthFreeSubscriptionOnlyPromo(code)) {
+        this.couponError.set(this.i18n.t('PORTAL.PROMOTIONS.COUPON_NOT_APPLICABLE'));
+        return;
+      }
       if (typeof (this.stripeService as any).validatePromoCode !== 'function') {
         this.couponError.set(this.i18n.t('PORTAL.PROMOTIONS.COUPON_ERROR'));
         return;
@@ -1993,6 +1998,10 @@ export class PromotionsComponent implements OnInit, OnDestroy {
       const result = singlePriceId
         ? await this.stripeService.validatePromoCode(code, singlePriceId)
         : await this.stripeService.validatePromoCode(code);
+      if (isFirstMonthFreeSubscriptionOnlyPromo(code, result)) {
+        this.couponError.set(this.i18n.t('PORTAL.PROMOTIONS.COUPON_NOT_APPLICABLE'));
+        return;
+      }
       const cleanPromoId = typeof result?.promoCodeId === 'string' ? result.promoCodeId.trim() : '';
       const targetCurrency = this.primaryCurrency().toLowerCase();
       const hasCurrencyMismatch = Boolean(
