@@ -15,6 +15,7 @@ import {
   BoostAvailability,
   SavedPaymentMethod,
   PromoResult,
+  classifyAuthoritativeAddonKey,
 } from '../../core/services/stripe.service';
 import { isFirstMonthFreeSubscriptionOnlyPromo } from '../../core/utils/promo-code.util';
 import { VamoEvent, Area } from '../../core/models/event.model';
@@ -121,7 +122,7 @@ interface PartialSuccessState {
             </div>
             <div class="overview-details">
               <div class="overview-header-row">
-                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.MAIN_BANNER_TITLE' | translate }} · {{ mainBannerDisplayPrice() }}</h3>
+                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.MAIN_BANNER_TITLE' | translate }}<ng-container *ngIf="mainBannerDisplayPrice() as mbPrice"> · {{ mbPrice }}</ng-container></h3>
               </div>
               <p class="overview-desc">{{ 'PORTAL.PROMOTIONS.MAIN_BANNER_DESC' | translate }}</p>
             </div>
@@ -136,7 +137,7 @@ interface PartialSuccessState {
             </div>
             <div class="overview-details">
               <div class="overview-header-row">
-                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.WHATS_HOT_TITLE' | translate }} · {{ whatsHotDisplayPrice() }}</h3>
+                <h3 class="overview-title">{{ 'PORTAL.PROMOTIONS.WHATS_HOT_TITLE' | translate }}<ng-container *ngIf="whatsHotDisplayPrice() as whPrice"> · {{ whPrice }}</ng-container></h3>
               </div>
               <p class="overview-desc">{{ 'PORTAL.PROMOTIONS.WHATS_HOT_DESC' | translate }}</p>
             </div>
@@ -1488,21 +1489,21 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   );
 
   mainBannerPrice = computed(() =>
-    this.addonPrices().find(p => this.normalize(p.name).includes('main banner'))
+    this.addonPrices().find((p) => classifyAuthoritativeAddonKey(p) === 'main_banner')
   );
 
   whatsHotPrice = computed(() =>
-    this.addonPrices().find(p => this.normalize(p.name).includes('whats hot'))
+    this.addonPrices().find((p) => classifyAuthoritativeAddonKey(p) === 'whats_hot')
   );
 
   mainBannerDisplayPrice = computed(() => {
     const mb = this.mainBannerPrice();
-    return mb ? this.formatPrice(mb.amount, mb.currency) : '$30';
+    return mb ? this.formatPrice(mb.amount, mb.currency) : null;
   });
 
   whatsHotDisplayPrice = computed(() => {
     const wh = this.whatsHotPrice();
-    return wh ? this.formatPrice(wh.amount, wh.currency) : '$15';
+    return wh ? this.formatPrice(wh.amount, wh.currency) : null;
   });
 
   mainBannerSlotsLeft = computed(() => {
@@ -1548,6 +1549,7 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   );
 
   isMainBannerDisabled = computed(() =>
+    !this.mainBannerPrice() ||
     this.selectedEventHasFeaturedPackage() ||
     this.selectedEventHasMainBanner() ||
     this.mainBannerFull() ||
@@ -1560,6 +1562,7 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   );
 
   isWhatsHotDisabled = computed(() =>
+    !this.whatsHotPrice() ||
     this.selectedEventHasWhatsHot() ||
     this.whatsHotFull() ||
     this.hasNoAreaError() ||
@@ -2084,6 +2087,9 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   }
 
   async proceedToPayment(): Promise<void> {
+    if (this.isProcessingPayment() || this.paymentActive()) {
+      return;
+    }
     const event = this.selectedEvent();
     if (!event) {
       this.errorDescriptor.set({ key: 'PORTAL.PROMOTIONS.ERROR_SELECT_EVENT' });

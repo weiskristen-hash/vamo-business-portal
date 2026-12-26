@@ -28,6 +28,7 @@ import {
   DefaultPaymentMethodSource,
   CheckoutChargeProtectionError,
   ScheduledDowngradeVerification,
+  classifyAuthoritativeAddonKey,
   getCanonicalTierFeatures,
 } from '../../core/services/stripe.service';
 import {
@@ -3926,12 +3927,7 @@ export class BillingComponent implements OnInit, OnDestroy {
       const prices = await this.stripeService.getAddonPrices();
       const list = Array.isArray(prices) ? prices : [];
       this.addonPrices.set(list);
-      const sp =
-        list.find(
-          (p) =>
-            p.productName?.toLowerCase().includes('single') ||
-            p.productName?.toLowerCase().includes('post'),
-        ) ?? null;
+      const sp = list.find((p) => classifyAuthoritativeAddonKey(p) === 'single_post') ?? null;
       this.singlePostPrice.set(sp);
     } catch {
       this.addonPrices.set([]);
