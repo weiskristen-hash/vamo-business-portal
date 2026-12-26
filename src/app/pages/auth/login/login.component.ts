@@ -20,11 +20,23 @@ import {
 import { PortalSeoService } from '../../../core/services/portal-seo.service';
 import { MobileBusinessLandingComponent } from './mobile-business-landing.component';
 import { VamoBusinessCategoriesComponent } from './vamo-business-categories.component';
+import { PricingMoreOptionsComponent } from './pricing-more-options.component';
+import { VamoWebsiteMenuComponent } from './vamo-website-menu.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, LanguageSelectorComponent, MobileBusinessLandingComponent, VamoBusinessCategoriesComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterModule,
+    TranslatePipe,
+    LanguageSelectorComponent,
+    MobileBusinessLandingComponent,
+    VamoBusinessCategoriesComponent,
+    PricingMoreOptionsComponent,
+    VamoWebsiteMenuComponent,
+  ],
   template: `
     <div
       class="login-page"
@@ -97,6 +109,7 @@ import { VamoBusinessCategoriesComponent } from './vamo-business-categories.comp
                     <p style="color: rgba(255,255,255,.85); font-size: .76rem; line-height: 1.5; margin: 8px 0 0;">{{ ('PORTAL.LOGIN.PRICING_' + plan.insight) | translate }}</p>
                   </div>
                 </div>
+                <app-pricing-more-options surface="dark"></app-pricing-more-options>
               </section>
             </div>
           </div>
@@ -124,12 +137,16 @@ import { VamoBusinessCategoriesComponent } from './vamo-business-categories.comp
             />
             <span class="mobile-login-back-text">{{ 'PORTAL.MOBILE_LANDING.BACK_TO_OVERVIEW' | translate }}</span>
           </a>
-          <app-language-selector theme="vamo-web"></app-language-selector>
+          <div class="mobile-login-topbar-actions">
+            <app-language-selector theme="vamo-web"></app-language-selector>
+            <app-vamo-website-menu [activeItem]="null"></app-vamo-website-menu>
+          </div>
         </div>
 
         <div class="login-card">
           <div class="card-top-actions">
             <app-language-selector></app-language-selector>
+            <app-vamo-website-menu activeItem="business"></app-vamo-website-menu>
           </div>
 
           <header class="login-card-header">
@@ -587,8 +604,17 @@ import { VamoBusinessCategoriesComponent } from './vamo-business-categories.comp
 
     .card-top-actions {
       display: flex;
+      align-items: center;
       justify-content: flex-end;
+      gap: 8px;
       margin-bottom: 12px;
+    }
+
+    .mobile-login-topbar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
     }
 
     .login-card-header {

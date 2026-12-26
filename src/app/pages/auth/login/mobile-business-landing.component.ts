@@ -16,6 +16,8 @@ import { I18nService } from '../../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../../core/i18n/translate.pipe';
 import { LanguageSelectorComponent } from '../../../core/i18n/language-selector.component';
 import { VamoBusinessCategoriesComponent } from './vamo-business-categories.component';
+import { PricingMoreOptionsComponent } from './pricing-more-options.component';
+import { VamoWebsiteMenuComponent } from './vamo-website-menu.component';
 import {
   PublicSubscriptionPlanSummary,
   StripePlan,
@@ -45,6 +47,8 @@ import {
     TranslatePipe,
     LanguageSelectorComponent,
     VamoBusinessCategoriesComponent,
+    PricingMoreOptionsComponent,
+    VamoWebsiteMenuComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -81,6 +85,7 @@ import {
             {{ 'PORTAL.MOBILE_LANDING.HEADER_LOGIN' | translate }}
           </a>
           <app-language-selector theme="vamo-web"></app-language-selector>
+          <app-vamo-website-menu activeItem="business"></app-vamo-website-menu>
         </div>
       </header>
 
@@ -345,6 +350,14 @@ import {
             <p class="mbl-renewal-note">
               {{ 'PORTAL.MOBILE_LANDING.PRICING_RENEWAL_NOTE' | translate: { price: selectedPlanAmount() } }}
             </p>
+          </div>
+
+          <!-- Compact Expandable Additional Options (One-Time Event & Promotional Boosts, Collapsed by Default) -->
+          <div #moreOptionsAnchor>
+            <app-pricing-more-options
+              surface="light"
+              (expandedChange)="onMoreOptionsExpandedChange($event)"
+            ></app-pricing-more-options>
           </div>
         </div>
       </section>
@@ -1360,8 +1373,11 @@ export class MobileBusinessLandingComponent implements OnInit, AfterViewInit, On
 
   @ViewChild('heroCtaAnchor') heroCtaAnchor?: ElementRef<HTMLElement>;
   @ViewChild('pricingCtaAnchor') pricingCtaAnchor?: ElementRef<HTMLElement>;
+  @ViewChild('moreOptionsAnchor') moreOptionsAnchor?: ElementRef<HTMLElement>;
   @ViewChild('finalCtaAnchor') finalCtaAnchor?: ElementRef<HTMLElement>;
   @ViewChild('pricingSection') pricingSection?: ElementRef<HTMLElement>;
+
+  private moreOptionsExpanded = false;
 
   readonly promoCode = FIRST_MONTH_FREE_PROMO_CODE;
   readonly currentYear = new Date().getFullYear();
@@ -1454,9 +1470,15 @@ export class MobileBusinessLandingComponent implements OnInit, AfterViewInit, On
     const anyInlineCtaNear =
       isNearViewport(this.heroCtaAnchor) ||
       isNearViewport(this.pricingCtaAnchor) ||
+      (this.moreOptionsExpanded && isNearViewport(this.moreOptionsAnchor)) ||
       isNearViewport(this.finalCtaAnchor);
 
     this.showStickyBar.set(scrolledPastHero && !anyInlineCtaNear);
+  }
+
+  onMoreOptionsExpandedChange(isOpen: boolean): void {
+    this.moreOptionsExpanded = isOpen;
+    this.evaluateStickyBarVisibility();
   }
 
   async loadAuthoritativePlans(): Promise<void> {
