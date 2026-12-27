@@ -1,8 +1,9 @@
+import { FlyerAnalysisEnv, handleFlyerAnalysis } from './flyer-analysis';
 export interface WorkerAssetsBinding {
   fetch(request: Request): Promise<Response>;
 }
 
-export interface PortalWorkerEnv {
+export interface PortalWorkerEnv extends FlyerAnalysisEnv {
   ASSETS?: WorkerAssetsBinding;
   ENVIRONMENT?: string;
   DIRECTUS_URL?: string;
@@ -833,6 +834,10 @@ export async function handlePortalRequest(
   fetchFn: typeof fetch = fetch,
 ): Promise<Response> {
   const url = new URL(request.url);
+
+  if (url.pathname === '/api/quick-post/analyze') {
+    return handleFlyerAnalysis(request, env, fetchFn);
+  }
 
   if (url.pathname === '/api/referral/registration') {
     return handleReferralRegistrationProxy(request, env, fetchFn);

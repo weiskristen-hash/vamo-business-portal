@@ -14,8 +14,19 @@
       "name": "vamo-business-portal-staging",
       "workers_dev": true,
       "vars": {
-        "ENVIRONMENT": "staging"
-      }
+        "ENVIRONMENT": "staging",
+        "QUICK_POST_ENABLED": "true"
+      },
+      "ratelimits": [
+        {
+          "name": "QUICK_POST_RATE_LIMIT",
+          "namespace_id": "726491237",
+          "simple": {
+            "limit": 5,
+            "period": 60
+          }
+        }
+      ]
     }
   }
 }

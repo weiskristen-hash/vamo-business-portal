@@ -1,5 +1,9 @@
 import { Component, OnInit, AfterViewInit, OnDestroy, ViewChild, ElementRef, HostListener, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { QuickPostComponent, QuickPostSelection } from '../quick-post/quick-post.component';
+import { environment } from '../../../../environments/environment';
+import { runtimeConfig } from '../../../core/config/runtime-config';
+import { missingFlyerFields } from '../../../core/quick-post/flyer-contract';
 import { RouterModule, Router, ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
@@ -51,7 +55,7 @@ export interface EditorGalleryItem {
 @Component({
   selector: 'app-listing-editor',
   standalone: true,
-  imports: [CommonModule, RouterModule, FormsModule, TranslatePipe, FitImageComponent, InfoPopoverComponent, ImageEditorComponent],
+  imports: [CommonModule, RouterModule, FormsModule, TranslatePipe, FitImageComponent, InfoPopoverComponent, ImageEditorComponent, QuickPostComponent],
   template: `
     <div class="editor-page">
       <!-- Top Navigation & Action Header -->
@@ -152,6 +156,7 @@ export interface EditorGalleryItem {
       <div class="editor-grid" *ngIf="!loadingInitial">
         <!-- Form Column (Left) -->
         <main class="editor-form-col">
+          <app-quick-post *ngIf="quickPostAvailable" [today]="minStartDate" [providerName]="providerName" (selected)="applyQuickPost($event)"></app-quick-post>
           <!-- SECTION 1: Basics -->
           <section class="form-section card">
             <div class="section-header">
@@ -2770,6 +2775,34 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   isDirty = false;
   showCancelConfirmModal = false;
   pendingExitTarget: 'listings' | 'promotions' = 'listings';
+
+  /** Strictly limited to the named staging site and fixed development backend. */
+  get quickPostAvailable(): boolean {
+    return !environment.production && typeof window !== 'undefined'
+      && window.location.origin === 'https://staging-business.vamo-app.com'
+      && runtimeConfig.directusUrl === 'https://quepasa-api.c1oud7.de'
+      && !this.loadingInitial && !this.isEditMode && !this.eventId && !this.isDirty && !this.submitting && !this.galleryItems.length;
+  }
+
+  applyQuickPost(selection: QuickPostSelection): void {
+    if (!this.quickPostAvailable || !selection.details.isEvent || missingFlyerFields(selection.details, this.minStartDate).length) return;
+    const d = selection.details;
+    this.draft = {
+      ...this.draft, name: d.name!, description: d.description!, category: d.category!, mode: 'single',
+      startDate: d.startDate, endDate: null, allDay: false, from: d.startTime,
+      to: d.endTime, openEnd: !d.endTime, recurring: { days: [] },
+      isFree: d.priceType === 'free', contactForPrice: d.priceType === 'contact',
+      price: d.priceType === 'paid' ? d.price! : 0,
+      currency: d.currency || undefined, price_unit: d.priceType === 'paid' ? d.priceUnit : null,
+    };
+    this.multiDay = false;
+    this._galleryItems.push({key: 'new-' + (++this.nextGalleryKeySeq),kind:'new',file:selection.file,
+      original:selection.file,url:URL.createObjectURL(selection.file)});
+    this.syncArraysFromGallery();
+    this.markDirty();
+    this.cdr.markForCheck();
+    // No publishing, draft write, payment or notification is performed here. User reviews the normal form.
+  }
 
   get canPromotePost(): boolean {
     return this.isEditMode && !this.isDraft && !this.isPastEvent && !!this.eventId;
