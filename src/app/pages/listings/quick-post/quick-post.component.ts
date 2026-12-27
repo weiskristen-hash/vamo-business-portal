@@ -1378,7 +1378,7 @@ export class QuickPostComponent implements OnDestroy {
   async analyze(): Promise<void> {
     if (!this.file || !this.consent || this.busy || this.optimizing) return;
     const version = this.version;
-    const file = this.file;
+    const uploadFile = this.bundle?.variants.detailHero.file ?? this.file;
     const controller = new AbortController();
     this.controller = controller;
     this.busy = true;
@@ -1387,30 +1387,41 @@ export class QuickPostComponent implements OnDestroy {
     this.meta = null;
     this.cdr.markForCheck();
     try {
-      const token = await this.auth.getToken();
+      let token: string | null = null;
+      try {
+        token = await this.auth.getToken();
+      } catch {
+        if (version === this.version) this.setError('auth');
+        return;
+      }
       if (!token || controller.signal.aborted) {
         if (version === this.version) this.setError('auth');
         return;
       }
+      // Read bytes into memory first so mobile Android content:// File handles never fail with ERR_UPLOAD_FILE_CHANGED
+      const payloadBytes = await uploadFile.arrayBuffer();
+      if (version !== this.version || controller.signal.aborted) return;
       const r = await fetch('/api/quick-post/analyze', {
         method: 'POST',
         headers: {
           Authorization: 'Bearer ' + token,
-          'Content-Type': file.type,
+          'Content-Type': uploadFile.type || 'image/jpeg',
           'X-VAMO-Language': this.i18n.lang(),
         },
-        body: file,
+        body: payloadBytes,
         signal: controller.signal,
       });
       if (!r.ok) {
         if (version !== this.version) return;
+        const errBody = await r.json().catch(() => null) as { error?: string } | null;
+        const errCode = errBody?.error;
         if (r.status === 401) this.setError('auth');
-        else if (r.status === 403) this.setError('pilot');
+        else if (r.status === 403 && errCode !== 'invalid_origin') this.setError('pilot');
         else if (r.status === 413) this.setError('oversize');
         else if (r.status === 415) this.setError('invalid');
         else if (r.status === 422) this.setError('unreadable');
         else if (r.status === 429) this.setError('rateLimited');
-        else this.setError('unavailable');
+        else this.error = `${this.c.errors.unavailable} (${errCode || r.status})`;
         return;
       }
       const body = await r.json();
