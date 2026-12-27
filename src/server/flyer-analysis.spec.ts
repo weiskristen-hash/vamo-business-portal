@@ -10,12 +10,18 @@ import {
 const origin = 'https://staging-business.vamo-app.com';
 const provider = 'pilot-provider';
 const jpg = new Uint8Array([255, 216, 255, 1, 2, 3]);
+const FIXED_NOW = new Date('2026-12-27T18:00:00Z'); // 2026-12-27 14:00 DR time (Sunday)
+
 const sample = {
   isEvent: true,
   name: 'Friday music',
   description: 'A live music evening.',
   category: 'live' as const,
+  rawDateText: 'Friday, January 8, 2027',
   startDate: '2027-01-08',
+  endDate: null,
+  scheduleType: 'single' as const,
+  recurringDays: [],
   startTime: '19:00',
   endTime: null,
   priceType: 'paid' as const,
@@ -85,37 +91,37 @@ function mockFetch(
   });
 }
 
-describe('Quick Post extraction safety', () => {
+describe('Quick Post extraction safety & deterministic date resolution', () => {
   it('does not execute in production or on other origins', async () => {
     const f = mockFetch();
-    expect((await handleFlyerAnalysis(request(), { ...config(), ENVIRONMENT: 'production' }, f)).status).toBe(404);
-    expect((await handleFlyerAnalysis(request(jpg, {}, 'https://business.vamo-app.com'), config(), f)).status).toBe(404);
+    expect((await handleFlyerAnalysis(request(), { ...config(), ENVIRONMENT: 'production' }, f, FIXED_NOW)).status).toBe(404);
+    expect((await handleFlyerAnalysis(request(jpg, {}, 'https://business.vamo-app.com'), config(), f, FIXED_NOW)).status).toBe(404);
     expect(f).not.toHaveBeenCalled();
   });
 
   it('fails closed for wrong origin, missing authorization and missing configuration', async () => {
     const f = mockFetch();
-    expect((await handleFlyerAnalysis(request(jpg, { Origin: 'https://invalid.example' }), config(), f)).status).toBe(403);
-    expect((await handleFlyerAnalysis(request(jpg, { Authorization: '' }), config(), f)).status).toBe(401);
-    expect((await handleFlyerAnalysis(request(), { ...config(), QUICK_POST_OPENAI_KEY: undefined }, f)).status).toBe(503);
+    expect((await handleFlyerAnalysis(request(jpg, { Origin: 'https://invalid.example' }), config(), f, FIXED_NOW)).status).toBe(403);
+    expect((await handleFlyerAnalysis(request(jpg, { Authorization: '' }), config(), f, FIXED_NOW)).status).toBe(401);
+    expect((await handleFlyerAnalysis(request(), { ...config(), QUICK_POST_OPENAI_KEY: undefined }, f, FIXED_NOW)).status).toBe(503);
     expect(f).not.toHaveBeenCalled();
   });
 
   it('checks pilot provider membership and active provider status before paid processing', async () => {
     const f = mockFetch('different-provider');
-    expect((await handleFlyerAnalysis(request(), config(), f)).status).toBe(403);
+    expect((await handleFlyerAnalysis(request(), config(), f, FIXED_NOW)).status).toBe(403);
     expect(f).toHaveBeenCalledTimes(1);
 
     const fSuspended = mockFetch(provider, sample, { providerStatus: 'suspended' });
-    expect((await handleFlyerAnalysis(request(), config(), fSuspended)).status).toBe(403);
+    expect((await handleFlyerAnalysis(request(), config(), fSuspended, FIXED_NOW)).status).toBe(403);
     expect(fSuspended).toHaveBeenCalledTimes(1);
   });
 
   it('rejects invalid signatures, unsupported MIME and oversized bytes', async () => {
     const f = mockFetch();
-    expect((await handleFlyerAnalysis(request(new Uint8Array([1, 2, 3])), config(), f)).status).toBe(415);
-    expect((await handleFlyerAnalysis(request(jpg, { 'Content-Type': 'image/svg+xml' }), config(), f)).status).toBe(415);
-    expect((await handleFlyerAnalysis(request(jpg, { 'Content-Length': String(9 * 1024 * 1024) }), config(), f)).status).toBe(413);
+    expect((await handleFlyerAnalysis(request(new Uint8Array([1, 2, 3])), config(), f, FIXED_NOW)).status).toBe(415);
+    expect((await handleFlyerAnalysis(request(jpg, { 'Content-Type': 'image/svg+xml' }), config(), f, FIXED_NOW)).status).toBe(415);
+    expect((await handleFlyerAnalysis(request(jpg, { 'Content-Length': String(9 * 1024 * 1024) }), config(), f, FIXED_NOW)).status).toBe(413);
     expect(f.mock.calls.every(([url]) => String(url).includes('/users/me'))).toBe(true);
   });
 
@@ -123,11 +129,11 @@ describe('Quick Post extraction safety', () => {
     const f = mockFetch();
     const env = config();
     env.QUICK_POST_RATE_LIMIT = { limit: async () => ({ success: false }) };
-    expect((await handleFlyerAnalysis(request(), env, f)).status).toBe(429);
+    expect((await handleFlyerAnalysis(request(), env, f, FIXED_NOW)).status).toBe(429);
     expect(f).toHaveBeenCalledTimes(1);
   });
 
-  it('returns only normalized fields + telemetry meta and never writes to Directus', async () => {
+  it('returns only normalized fields + deterministic dateResolution + telemetry meta and never writes to Directus', async () => {
     const f = mockFetch(provider, {
       ...sample,
       status: 'published',
@@ -136,19 +142,88 @@ describe('Quick Post extraction safety', () => {
       uncertainFields: ['endTime', 'not_a_real_field'],
       notes: 'End time not listed on flyer.',
     });
-    const res = await handleFlyerAnalysis(request(jpg, { 'Content-Type': 'image/jpeg; charset=binary' }), config(), f);
+    const res = await handleFlyerAnalysis(
+      request(jpg, { 'Content-Type': 'image/jpeg; charset=binary' }),
+      config(),
+      f,
+      FIXED_NOW,
+    );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.details).toEqual({
-      ...sample,
-      uncertainFields: ['endTime'],
-      notes: 'End time not listed on flyer.',
-    });
+    expect(body.details.name).toBe('Friday music');
+    expect(body.details.startDate).toBe('2027-01-08');
+    expect(body.details.dateResolution.status).toBe('exact');
+    expect(body.details.dateResolution.needsConfirmation).toBe(false);
+    expect(body.details.uncertainFields).toEqual(['endTime']);
+    expect(body.details.status).toBeUndefined();
+    expect(body.details.provider).toBeUndefined();
     expect(body.meta.model).toBe('gpt-4.1-mini-2025-04-14');
+    expect(body.meta.referenceDate).toBe('2026-12-27');
     expect(body.meta.usage).toEqual({ inputTokens: 1200, outputTokens: 180, totalTokens: 1380 });
     expect(body.meta.estimatedCostUsd).toBe(estimateVisionCostUsd('gpt-4.1-mini-2025-04-14', 1200, 180));
     expect(body.meta.processingMs).toBeGreaterThanOrEqual(1);
     expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('deterministically resolves relative Spanish acceptance example on server using DR local date', async () => {
+    const f = mockFetch(provider, {
+      ...sample,
+      name: 'Atardecer Acústico',
+      rawDateText: 'Hoy — Domingo 27 de diciembre — Desde las 18:00h',
+      startDate: null,
+      startTime: '18:00',
+      endTime: null,
+      uncertainFields: [],
+    });
+    const res = await handleFlyerAnalysis(request(), config(), f, FIXED_NOW);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.details.startDate).toBe('2026-12-27');
+    expect(body.details.startTime).toBe('18:00');
+    expect(body.details.dateResolution.status).toBe('inferred_relative');
+    expect(body.details.dateResolution.needsConfirmation).toBe(true);
+    expect(body.details.uncertainFields).toContain('startDate');
+  });
+
+  it('flags expired dates and handles overnight & recurring schedules deterministically', async () => {
+    const fExpired = mockFetch(provider, {
+      ...sample,
+      rawDateText: 'Domingo 20 de diciembre',
+      startDate: null,
+    });
+    const resExp = await handleFlyerAnalysis(request(), config(), fExpired, FIXED_NOW);
+    const expBody = await resExp.json();
+    expect(expBody.details.startDate).toBe('2026-12-20');
+    expect(expBody.details.dateResolution.status).toBe('expired');
+    expect(expBody.details.uncertainFields).toContain('startDate');
+
+    const fOvernight = mockFetch(provider, {
+      ...sample,
+      rawDateText: '31 de diciembre de 2026',
+      startDate: '2026-12-31',
+      startTime: '22:00',
+      endTime: '02:00',
+    });
+    const resOver = await handleFlyerAnalysis(request(), config(), fOvernight, FIXED_NOW);
+    const overBody = await resOver.json();
+    expect(overBody.details.startDate).toBe('2026-12-31');
+    expect(overBody.details.endDate).toBe('2027-01-01');
+    expect(overBody.details.isOvernight).toBe(true);
+
+    const fRecurring = mockFetch(provider, {
+      ...sample,
+      rawDateText: 'Todos los viernes y sábados',
+      startDate: null,
+      scheduleType: 'recurring',
+      recurringDays: ['fri', 'sat'],
+    });
+    const resRec = await handleFlyerAnalysis(request(), config(), fRecurring, FIXED_NOW);
+    const recBody = await resRec.json();
+    expect(recBody.details.scheduleType).toBe('recurring');
+    expect(recBody.details.startDate).toBeNull();
+    expect(recBody.details.recurringDays).toEqual(['fri', 'sat']);
+    expect(recBody.details.dateResolution.status).toBe('recurring');
+    expect(recBody.details.uncertainFields).toContain('recurringDays');
   });
 
   it('requires missing and ambiguous dates/prices to be corrected', () => {

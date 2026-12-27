@@ -1,12 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { QuickPostComponent, QuickPostSelection, normalizeDuplicateTitle } from './quick-post.component';
+import {
+  QuickPostComponent,
+  QuickPostImageUpdate,
+  QuickPostSelection,
+  normalizeDuplicateTitle,
+} from './quick-post.component';
 import { AuthService } from '../../../core/services/auth.service';
 import { BusinessService } from '../../../core/services/business.service';
 import { PublishingAccessService } from '../../../core/services/publishing-access.service';
 import { I18nService } from '../../../core/i18n/i18n.service';
 
-describe('QuickPostComponent', () => {
+describe('QuickPostComponent (direct form auto-populate flow)', () => {
   let fixture: ComponentFixture<QuickPostComponent>;
   let component: QuickPostComponent;
   let authSpy: any;
@@ -19,16 +24,20 @@ describe('QuickPostComponent', () => {
     name: 'Noche de Salsa en Vivo',
     description: 'Música en vivo y clases de salsa frente al mar.',
     category: 'live' as const,
-    startDate: '2027-02-14',
-    startTime: '20:00',
-    endTime: '23:30',
+    rawDateText: 'Hoy — Domingo 27 de diciembre — Desde las 18:00h',
+    startDate: '2026-12-27',
+    endDate: null,
+    scheduleType: 'single' as const,
+    recurringDays: [],
+    startTime: '18:00',
+    endTime: null,
     priceType: 'paid' as const,
     price: 500,
     currency: 'DOP' as const,
     priceUnit: 'per_person' as const,
     venueText: 'Playa Las Ballenas, Las Terrenas',
-    uncertainFields: ['endTime' as const],
-    notes: 'End time was partially obscured.',
+    uncertainFields: ['startDate' as const],
+    notes: null,
   };
 
   const makeJpgFile = (name = 'flyer.jpg') =>
@@ -94,45 +103,106 @@ describe('QuickPostComponent', () => {
     expect(component.error).toContain('8 MB');
   });
 
-  it('blocks duplicate active/draft posts scoped to the provider while ignoring archived posts', async () => {
+  it('directly emits selected upon successful extraction with NO intermediate approval screen', async () => {
+    const original = makeJpgFile('1000246084.jpg');
+    component.file = original;
+    component.consent = true;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ details: sampleDetails, meta: { model: 'gpt-4.1-mini', processingMs: 1200 } }), {
+        status: 200,
+      }),
+    );
+
+    const emitted: QuickPostSelection[] = [];
+    component.selected.subscribe((s) => emitted.push(s));
+
+    await component.analyze();
+    fixture.detectChanges();
+
+    expect(emitted.length).toBe(1);
+    expect(emitted[0].originalFile).toBe(original);
+    expect(emitted[0].details.name).toBe('Noche de Salsa en Vivo');
+    expect(emitted[0].duplicateWarning).toBeNull();
+    expect(component.applied).toBe(true);
+
+    // Ensure no raw filename or technical model/cost clutter is rendered in the DOM
+    const domText = fixture.nativeElement.textContent || '';
+    expect(domText).not.toContain('1000246084.jpg');
+    expect(domText).not.toContain('gpt-4.1-mini');
+
+    fetchSpy.mockRestore();
+  });
+
+  it('attaches duplicateWarning for matching active/draft posts while ignoring archived posts', async () => {
     const original = makeJpgFile();
     component.file = original;
-    component.details = { ...sampleDetails };
-    component.confirmed = true;
+    component.consent = true;
 
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ details: sampleDetails }), { status: 200 }));
     businessSpy.getEventsForProvider.mockResolvedValueOnce([
-      { id: 'ev-dup', name: 'Noche de Salsa en Vivo!', startDate: '2027-02-14', status: 'published' },
+      { id: 'ev-dup', name: 'Noche de Salsa en Vivo!', startDate: '2026-12-27', status: 'published' },
     ]);
 
     const emitted: QuickPostSelection[] = [];
     component.selected.subscribe((s) => emitted.push(s));
 
-    await component.apply();
-    expect(emitted.length).toBe(0);
-    expect(component.error).toContain('Noche de Salsa en Vivo!');
-
-    // Archived event with same name/date does not block
-    businessSpy.getEventsForProvider.mockResolvedValueOnce([
-      { id: 'ev-old', name: 'Noche de Salsa en Vivo', startDate: '2027-02-14', status: 'archived' },
-    ]);
-    await component.apply();
+    await component.analyze();
     expect(emitted.length).toBe(1);
-    expect(emitted[0].originalFile).toBe(original);
+    expect(emitted[0].duplicateWarning).toContain('Noche de Salsa en Vivo!');
+
+    // Archived event with same name/date does not trigger warning
+    component.applied = false;
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ details: sampleDetails }), { status: 200 }));
+    businessSpy.getEventsForProvider.mockResolvedValueOnce([
+      { id: 'ev-old', name: 'Noche de Salsa en Vivo', startDate: '2026-12-27', status: 'archived' },
+    ]);
+    await component.analyze();
+    expect(emitted.length).toBe(2);
+    expect(emitted[1].duplicateWarning).toBeNull();
+
+    fetchSpy.mockRestore();
   });
 
-  it('preserves original file when applying a manual crop from ImageEditorComponent', () => {
+  it('does not emit selected when the uploaded image is not an event flyer', async () => {
+    component.file = makeJpgFile();
+    component.consent = true;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ details: { ...sampleDetails, isEvent: false } }), { status: 200 }),
+    );
+    const emitted: QuickPostSelection[] = [];
+    component.selected.subscribe((s) => emitted.push(s));
+
+    await component.analyze();
+    expect(emitted.length).toBe(0);
+    expect(component.applied).toBe(false);
+    expect(component.error).toContain('single event flyer');
+
+    fetchSpy.mockRestore();
+  });
+
+  it('preserves original file and emits imageChanged when adjusting crop after form fill', () => {
     const original = makeJpgFile('poster.jpg');
     const cropped = new File(['cropped-bytes'], 'poster-square.jpg', { type: 'image/jpeg' });
     component.file = original;
+    component.applied = true;
+
+    const updates: QuickPostImageUpdate[] = [];
+    component.imageChanged.subscribe((u) => updates.push(u));
 
     component.onCropApplied({ file: cropped, mode: 'crop' });
     expect(component.imageMode).toBe('manual_crop');
     expect(component.activeOutputFile).toBe(cropped);
     expect(component.file).toBe(original);
+    expect(updates.length).toBe(1);
+    expect(updates[0].file).toBe(cropped);
+    expect(updates[0].originalFile).toBe(original);
 
-    // Switching back to full preserves original/detail
     component.onCropApplied({ file: original, mode: 'full' });
     expect(component.imageMode).toBe('full_optimized');
+    expect(updates.length).toBe(2);
   });
 
   it('surfaces distinct localized error messages for 403 pilot, 429 rate-limit, and 401 auth errors', async () => {
@@ -155,18 +225,9 @@ describe('QuickPostComponent', () => {
     fetchSpy.mockRestore();
   });
 
-  it('flags missing and uncertain fields and shows advisory quota warning without blocking form handoff', async () => {
+  it('shows advisory quota warning without blocking flyer upload', async () => {
     publishingAccessSpy.check.mockResolvedValueOnce({ allowed: false, reason: 'quota' });
     await component.selectFile(makeJpgFile());
     expect(component.quotaWarning).toBe('quota');
-
-    component.details = {
-      ...sampleDetails,
-      startDate: null,
-      uncertainFields: ['startDate', 'venueText'],
-    };
-    expect(component.isMissing('startDate')).toBe(true);
-    expect(component.isUncertain('venueText')).toBe(true);
-    expect(component.hasUncertainOrMissing).toBe(true);
   });
 });

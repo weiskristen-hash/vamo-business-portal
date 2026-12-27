@@ -629,3 +629,152 @@ textarea:focus-visible {
 .featured-package-section .fp-remaining-text { color: var(--vamo-primary, #6d5cae); }
 .featured-package-section .fp-package-badges { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .featured-package-section .fp-meta-badge { display: inline-flex; align-items: center; padding: 0.2rem 0.55rem; border-radius: 6px; background: #f1f5f9; color: #334155; font-size: 0.76rem; font-weight: 500; }
+
+
+/* ==========================================================================
+   Quick Post Direct-Fill In-Form Attention & Single Review Confirmation
+   ========================================================================== */
+.qp-ed-banner {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--vamo-radius-md, 14px);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.1);
+  color: #78350f;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.qp-ed-banner--ready {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.09);
+  color: #065f46;
+}
+
+.qp-ed-banner--conflict {
+  border-color: rgba(128, 112, 192, 0.45);
+  background: rgba(128, 112, 192, 0.09);
+  color: var(--vamo-text, #0f172a);
+}
+
+.qp-ed-banner--danger {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: rgba(239, 68, 68, 0.09);
+  color: #991b1b;
+}
+
+.qp-ed-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qp-ed-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qp-ed-field--missing .form-control,
+.qp-ed-field--missing .form-select,
+.qp-ed-field--missing .form-textarea,
+.qp-ed-field--missing .category-grid,
+.qp-ed-field--missing .weekday-pill-grid,
+.qp-ed-field--missing .pricing-model-selector {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.14);
+  border-radius: 10px;
+}
+
+.qp-ed-field--confirm .form-control,
+.qp-ed-field--confirm .form-select,
+.qp-ed-field--confirm .form-textarea,
+.qp-ed-field--confirm .category-grid,
+.qp-ed-field--confirm .weekday-pill-grid,
+.qp-ed-field--confirm .pricing-model-selector {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16);
+  border-radius: 10px;
+}
+
+.qp-ed-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.qp-ed-flag--missing {
+  background: rgba(239, 68, 68, 0.1);
+  color: #b91c1c;
+}
+
+.qp-ed-flag--confirm {
+  background: rgba(245, 158, 11, 0.14);
+  color: #92400e;
+}
+
+.qp-ed-confirm-chip {
+  border: 1px solid currentColor;
+  background: #ffffff;
+  color: inherit;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.qp-ed-venue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(128, 112, 192, 0.1);
+  border: 1px solid rgba(128, 112, 192, 0.3);
+  color: var(--vamo-text, #0f172a);
+  font-size: 0.82rem;
+}
+
+.qp-ed-final-review {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--vamo-radius-md, 14px);
+  border: 1px solid var(--vamo-pink-border, rgba(249, 60, 173, 0.38));
+  background: rgba(249, 60, 173, 0.05);
+}
+
+.qp-ed-final-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--vamo-text, #0f172a);
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.qp-ed-final-check input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--vamo-pink, #F93CAD);
+}

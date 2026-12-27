@@ -1,30 +1,40 @@
 import imageCompression from 'browser-image-compression';
 import { CROP_OUTPUT_SIZE } from '../../shared/components/image-editor/image-editor.component';
+import {
+  ScreenshotCropAnalysis,
+  detectScreenshotCropFromRgba,
+} from './flyer-screenshot-cropper';
 
 /**
- * Deterministic Quick Post Image Optimization Utility
+ * Deterministic Quick Post Image Optimization & Smart Story-to-Square Formatter
  *
  * Aligns with VAMO Web & Mobile image requirements without generative AI or paid API calls:
- * - Mobile Feed / Home / Discover / What's Hot / Main Banner cards: 1:1 square tiles (`FitImageComponent` 15% crop tolerance)
+ * - Mobile Feed / Home / Discover / Main Banner cards: 1200x1200 1:1 square tiles
  * - Web Responsive Delivery (`website/worker/images.ts`): 480w cards/banners, 800w/1200w detail hero & lightbox
- * - Portal & App Upload Compression (`BusinessService` / `EventService`): maxWidthOrHeight = 1200px, maxSizeMB = 0.6
+ * - OCR Analysis Payload: isolated cropped flyer up to 1600px longest edge for crisp text recognition
+ * - Portal & App Upload Compression: maxWidthOrHeight = 1200px, maxSizeMB = 0.6
  *
  * Guarantees:
- * - Preserves the untouched original File for AI analysis, manual re-cropping, and full-flyer fallback.
- * - Never stretches, never upscales beyond source pixels, and never cuts off flyer text.
- * - Supports portrait, landscape, and square uploads deterministically via HTML5 Canvas + `browser-image-compression`.
+ * - Preserves the untouched original File for manual re-cropping or uncropped fallback.
+ * - Automatically detects & removes Instagram/Facebook screenshot chrome & letterbox margins.
+ * - Uses smart edge-color bleed for uniform/gradient flyers and clean mirrored-edge fill for photographic flyers.
+ * - Never stretches, never distorts logos, and never cuts off flyer text.
  */
 
 export const QUICK_POST_MAX_DIMENSION = CROP_OUTPUT_SIZE; // 1200px (matches VAMO mobile & portal)
+export const QUICK_POST_OCR_MAX_DIMENSION = 1600; // high-res isolated flyer for accurate text recognition
 export const QUICK_POST_CARD_THUMB_SIZE = 480; // matches VAMO web card/banner defaultWidth (480w)
 export const QUICK_POST_MAX_SIZE_MB = 0.6; // matches BusinessService & EventService upload budget
-export const QUICK_POST_FIT_MAX_CROP = 0.15; // matches FitImageComponent.MAX_CROP & smart-image.ts MAX_SQUARE_CROP
+export const QUICK_POST_FIT_MAX_CROP = 0.15; // matches FitImageComponent.MAX_CROP
 export const QUICK_POST_EXACT_SQUARE_TOLERANCE = 0.02; // matches ImageEditorComponent nearly-square threshold
 const TEXT_SHARP_JPEG_QUALITY = 0.9;
 const TEXT_SHARP_MIN_QUALITY = 0.82;
+const OCR_JPEG_QUALITY = 0.92;
+const OCR_MAX_BYTES = 1_200_000;
 
 export type FlyerOrientation = 'portrait' | 'landscape' | 'square';
 export type QuickPostImageMode = 'auto_fit_square' | 'full_optimized' | 'manual_crop';
+export type SquareBackdropStyle = 'none' | 'edge_bleed' | 'mirrored_soft';
 
 export interface FlyerImageDimensions {
   width: number;
@@ -49,6 +59,12 @@ export interface OptimizedImageVariant {
   height: number;
   bytes: number;
   hasAmbientBackdrop: boolean;
+  backdropStyle?: SquareBackdropStyle;
+}
+
+export interface OptimizeFlyerOptions {
+  /** Whether to automatically detect and crop social screenshot chrome (default true). */
+  autoCrop?: boolean;
 }
 
 export interface OptimizedFlyerBundle {
@@ -57,18 +73,34 @@ export interface OptimizedFlyerBundle {
   originalWidth: number;
   originalHeight: number;
   originalBytes: number;
+  /** Isolated flyer file (auto-cropped when screenshot chrome was detected, otherwise original). */
+  isolatedFile: File;
+  /** High-resolution isolated flyer (<=1600px) used for vision text extraction. */
+  ocrFile: File;
+  /** Details of screenshot auto-crop analysis. */
+  screenshotCrop: ScreenshotCropAnalysis;
+  /** Effective flyer dimensions after screenshot auto-cropping (or original if uncropped). */
+  effectiveWidth: number;
+  effectiveHeight: number;
   orientation: FlyerOrientation;
   /** Default mode that preserves 100% of flyer text in VAMO 1:1 feeds without cropping. */
   recommendedMode: 'auto_fit_square' | 'full_optimized';
   processingMs: number;
   variants: {
-    /** 1:1 publish-ready square (<=1200x1200) for Home/Discover/What's Hot/Main Banner cards. */
+    /** 1:1 publish-ready square (up to 1200x1200) for Home/Discover/Main Banner cards. */
     squareCard: OptimizedImageVariant;
     /** Native aspect ratio publish-ready hero (<=1200px longest edge) for Event Details & Lightbox. */
     detailHero: OptimizedImageVariant;
     /** Fast 1:1 card thumbnail (<=480x480) matching VAMO web card default width. */
     thumbnail: OptimizedImageVariant;
   };
+}
+
+export interface EdgeBackdropAnalysis {
+  style: Exclude<SquareBackdropStyle, 'none'>;
+  /** Average color standard deviation along the borders to be extended. */
+  edgeStdDev: number;
+  gradient: { start: string; end: string };
 }
 
 /**
@@ -113,12 +145,13 @@ export function computeSquareContainLayout(
   width: number,
   height: number,
   targetMaxSize: number = QUICK_POST_MAX_DIMENSION,
+  forceTargetSize = false,
 ): SquareContainLayout {
   const safeW = Math.max(1, Math.round(width));
   const safeH = Math.max(1, Math.round(height));
   const longest = Math.max(safeW, safeH);
   const shortest = Math.min(safeW, safeH);
-  const canvasSize = Math.min(targetMaxSize, longest);
+  const canvasSize = forceTargetSize ? targetMaxSize : Math.min(targetMaxSize, longest);
   const coverCropFraction = longest > 0 ? Math.max(0, 1 - shortest / longest) : 0;
 
   // Already virtually 1:1 (within 2%, matching ImageEditorComponent): edge-to-edge without backdrop
@@ -153,8 +186,7 @@ export function computeSquareContainLayout(
 
 /**
  * Deterministically samples the top/bottom and left/right border pixels of an RGBA buffer
- * to produce a subtle, dark-balanced ambient gradient backdrop when CSS/Canvas blur filters
- * are unavailable (e.g., older WebKit engines).
+ * to produce a subtle, dark-balanced ambient gradient backdrop.
  */
 export function sampleEdgeGradientColors(
   data: Uint8ClampedArray | number[],
@@ -182,7 +214,6 @@ export function sampleEdgeGradientColors(
       }
     }
     if (!count) return 'rgb(20, 24, 38)';
-    // Slightly darken (0.68x) so foreground flyer edges and text pop cleanly
     const dr = Math.round((r / count) * 0.68);
     const dg = Math.round((g / count) * 0.68);
     const db = Math.round((b / count) * 0.68);
@@ -190,19 +221,100 @@ export function sampleEdgeGradientColors(
   };
 
   if (width >= height) {
-    // Landscape: sample top & bottom strips
     const strip = Math.max(1, Math.floor(height * 0.12));
     return {
       start: avgRegion(0, 0, width, strip),
       end: avgRegion(0, height - strip, width, height),
     };
   }
-  // Portrait: sample left & right strips
   const strip = Math.max(1, Math.floor(width * 0.12));
   return {
     start: avgRegion(0, 0, strip, height),
     end: avgRegion(width - strip, 0, width, height),
   };
+}
+
+/**
+ * Analyzes the outer border strips of a flyer to choose the cleanest deterministic square extension:
+ * - `edge_bleed`: uniform solid or smooth gradient border -> seamless color bleed (zero blurry bars)
+ * - `mirrored_soft`: textured/photographic border -> clean mirrored outer edge fill (zero doubled center text)
+ */
+export function analyzeEdgeBackdropStyle(
+  data: Uint8ClampedArray | number[],
+  width: number,
+  height: number,
+): EdgeBackdropAnalysis {
+  const gradient = sampleEdgeGradientColors(data, width, height);
+  if (!data || width < 4 || height < 4 || data.length < width * height * 4) {
+    return { style: 'mirrored_soft', edgeStdDev: 99, gradient };
+  }
+
+  // Measure local smoothness along the outer edges being extended
+  const isPortrait = height > width;
+  let sumLocalDiff = 0;
+  let samples = 0;
+
+  if (isPortrait) {
+    const strip = Math.max(2, Math.min(4, Math.floor(width * 0.06)));
+    for (let y = 1; y < height - 1; y++) {
+      // Compare pixel consistency inside the left and right outer strips
+      for (const sideX of [0, width - strip]) {
+        let mr = 0, mg = 0, mb = 0;
+        for (let dx = 0; dx < strip; dx++) {
+          const i = (y * width + sideX + dx) * 4;
+          mr += data[i]; mg += data[i + 1]; mb += data[i + 2];
+        }
+        mr /= strip; mg /= strip; mb /= strip;
+        for (let dx = 0; dx < strip; dx++) {
+          const i = (y * width + sideX + dx) * 4;
+          const diff = (Math.abs(data[i] - mr) + Math.abs(data[i + 1] - mg) + Math.abs(data[i + 2] - mb)) / 3;
+          sumLocalDiff += diff;
+          samples++;
+        }
+        // Also measure step jump from row y-1 to y at the outer edge
+        const cur = (y * width + (sideX === 0 ? 1 : width - 2)) * 4;
+        const prev = ((y - 1) * width + (sideX === 0 ? 1 : width - 2)) * 4;
+        const stepDiff =
+          (Math.abs(data[cur] - data[prev]) +
+            Math.abs(data[cur + 1] - data[prev + 1]) +
+            Math.abs(data[cur + 2] - data[prev + 2])) /
+          3;
+        sumLocalDiff += stepDiff * 0.8;
+        samples++;
+      }
+    }
+  } else {
+    const strip = Math.max(2, Math.min(4, Math.floor(height * 0.06)));
+    for (let x = 1; x < width - 1; x++) {
+      for (const sideY of [0, height - strip]) {
+        let mr = 0, mg = 0, mb = 0;
+        for (let dy = 0; dy < strip; dy++) {
+          const i = ((sideY + dy) * width + x) * 4;
+          mr += data[i]; mg += data[i + 1]; mb += data[i + 2];
+        }
+        mr /= strip; mg /= strip; mb /= strip;
+        for (let dy = 0; dy < strip; dy++) {
+          const i = ((sideY + dy) * width + x) * 4;
+          const diff = (Math.abs(data[i] - mr) + Math.abs(data[i + 1] - mg) + Math.abs(data[i + 2] - mb)) / 3;
+          sumLocalDiff += diff;
+          samples++;
+        }
+        const cur = ((sideY === 0 ? 1 : height - 2) * width + x) * 4;
+        const prev = ((sideY === 0 ? 1 : height - 2) * width + (x - 1)) * 4;
+        const stepDiff =
+          (Math.abs(data[cur] - data[prev]) +
+            Math.abs(data[cur + 1] - data[prev + 1]) +
+            Math.abs(data[cur + 2] - data[prev + 2])) /
+          3;
+        sumLocalDiff += stepDiff * 0.8;
+        samples++;
+      }
+    }
+  }
+
+  const edgeStdDev = samples > 0 ? Math.round((sumLocalDiff / samples) * 100) / 100 : 99;
+  const style: Exclude<SquareBackdropStyle, 'none'> = edgeStdDev <= 14 ? 'edge_bleed' : 'mirrored_soft';
+  return { style, edgeStdDev, gradient };
 }
 
 function baseFileName(file: File): string {
@@ -282,16 +394,13 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number):
   });
 }
 
-/**
- * Encodes a canvas cleanly to JPEG while preserving crisp flyer typography
- * (maintains quality >= 0.82 and uses `browser-image-compression` only if needed to meet the 600 KB budget).
- */
 async function encodeCanvasToFile(
   canvas: HTMLCanvasElement,
   fileName: string,
   maxBytes: number = Math.round(QUICK_POST_MAX_SIZE_MB * 1024 * 1024),
+  initialQuality: number = TEXT_SHARP_JPEG_QUALITY,
 ): Promise<File> {
-  let quality = TEXT_SHARP_JPEG_QUALITY;
+  let quality = initialQuality;
   let blob = await canvasToBlob(canvas, 'image/jpeg', quality);
 
   while (blob.size > maxBytes && quality > TEXT_SHARP_MIN_QUALITY) {
@@ -303,7 +412,7 @@ async function encodeCanvasToFile(
   if (file.size > maxBytes) {
     try {
       const compressed = await imageCompression(file, {
-        maxSizeMB: QUICK_POST_MAX_SIZE_MB,
+        maxSizeMB: maxBytes / (1024 * 1024),
         maxWidthOrHeight: Math.max(canvas.width, canvas.height),
         useWebWorker: true,
         initialQuality: TEXT_SHARP_MIN_QUALITY,
@@ -318,13 +427,228 @@ async function encodeCanvasToFile(
   return file;
 }
 
+/**
+ * Smoothly extends matching border colors row-by-row (portrait) or col-by-col (landscape)
+ * so solid or gradient flyers become seamless 1200x1200 square canvases without blurred bars.
+ */
+function renderEdgeBleedBackdrop(
+  ctx: CanvasRenderingContext2D,
+  probeData: Uint8ClampedArray,
+  probeW: number,
+  probeH: number,
+  layout: SquareContainLayout,
+  isPortrait: boolean,
+): void {
+  const size = layout.canvasSize;
+  if (isPortrait) {
+    const leftWing = layout.drawX;
+    const rightStart = layout.drawX + layout.drawWidth;
+    const rightWing = size - rightStart;
+    const stripCols = Math.max(1, Math.min(3, Math.floor(probeW * 0.05)));
+
+    // Build smoothed per-row left & right RGB profiles
+    const leftR = new Float32Array(probeH);
+    const leftG = new Float32Array(probeH);
+    const leftB = new Float32Array(probeH);
+    const rightR = new Float32Array(probeH);
+    const rightG = new Float32Array(probeH);
+    const rightB = new Float32Array(probeH);
+
+    for (let y = 0; y < probeH; y++) {
+      for (let dx = 0; dx < stripCols; dx++) {
+        const li = (y * probeW + dx) * 4;
+        leftR[y] += probeData[li];
+        leftG[y] += probeData[li + 1];
+        leftB[y] += probeData[li + 2];
+        const ri = (y * probeW + (probeW - 1 - dx)) * 4;
+        rightR[y] += probeData[ri];
+        rightG[y] += probeData[ri + 1];
+        rightB[y] += probeData[ri + 2];
+      }
+      leftR[y] /= stripCols;
+      leftG[y] /= stripCols;
+      leftB[y] /= stripCols;
+      rightR[y] /= stripCols;
+      rightG[y] /= stripCols;
+      rightB[y] /= stripCols;
+    }
+
+    const rowHeight = size / probeH;
+    const win = 2;
+    for (let y = 0; y < probeH; y++) {
+      let lr = 0, lg = 0, lb = 0, rr = 0, rg = 0, rb = 0, cnt = 0;
+      for (let k = Math.max(0, y - win); k <= Math.min(probeH - 1, y + win); k++) {
+        lr += leftR[k]; lg += leftG[k]; lb += leftB[k];
+        rr += rightR[k]; rg += rightG[k]; rb += rightB[k];
+        cnt++;
+      }
+      const py = Math.floor(y * rowHeight);
+      const ph = Math.ceil(rowHeight) + 1;
+      if (leftWing > 0) {
+        ctx.fillStyle = `rgb(${Math.round(lr / cnt)}, ${Math.round(lg / cnt)}, ${Math.round(lb / cnt)})`;
+        ctx.fillRect(0, py, leftWing + 2, ph);
+      }
+      if (rightWing > 0) {
+        ctx.fillStyle = `rgb(${Math.round(rr / cnt)}, ${Math.round(rg / cnt)}, ${Math.round(rb / cnt)})`;
+        ctx.fillRect(rightStart - 2, py, rightWing + 2, ph);
+      }
+    }
+  } else {
+    const topWing = layout.drawY;
+    const bottomStart = layout.drawY + layout.drawHeight;
+    const bottomWing = size - bottomStart;
+    const stripRows = Math.max(1, Math.min(3, Math.floor(probeH * 0.05)));
+
+    const topR = new Float32Array(probeW);
+    const topG = new Float32Array(probeW);
+    const topB = new Float32Array(probeW);
+    const botR = new Float32Array(probeW);
+    const botG = new Float32Array(probeW);
+    const botB = new Float32Array(probeW);
+
+    for (let x = 0; x < probeW; x++) {
+      for (let dy = 0; dy < stripRows; dy++) {
+        const ti = (dy * probeW + x) * 4;
+        topR[x] += probeData[ti];
+        topG[x] += probeData[ti + 1];
+        topB[x] += probeData[ti + 2];
+        const bi = ((probeH - 1 - dy) * probeW + x) * 4;
+        botR[x] += probeData[bi];
+        botG[x] += probeData[bi + 1];
+        botB[x] += probeData[bi + 2];
+      }
+      topR[x] /= stripRows;
+      topG[x] /= stripRows;
+      topB[x] /= stripRows;
+      botR[x] /= stripRows;
+      botG[x] /= stripRows;
+      botB[x] /= stripRows;
+    }
+
+    const colWidth = size / probeW;
+    const win = 2;
+    for (let x = 0; x < probeW; x++) {
+      let tr = 0, tg = 0, tb = 0, br = 0, bg = 0, bb = 0, cnt = 0;
+      for (let k = Math.max(0, x - win); k <= Math.min(probeW - 1, x + win); k++) {
+        tr += topR[k]; tg += topG[k]; tb += topB[k];
+        br += botR[k]; bg += botG[k]; bb += botB[k];
+        cnt++;
+      }
+      const px = Math.floor(x * colWidth);
+      const pw = Math.ceil(colWidth) + 1;
+      if (topWing > 0) {
+        ctx.fillStyle = `rgb(${Math.round(tr / cnt)}, ${Math.round(tg / cnt)}, ${Math.round(tb / cnt)})`;
+        ctx.fillRect(px, 0, pw, topWing + 2);
+      }
+      if (bottomWing > 0) {
+        ctx.fillStyle = `rgb(${Math.round(br / cnt)}, ${Math.round(bg / cnt)}, ${Math.round(bb / cnt)})`;
+        ctx.fillRect(px, bottomStart - 2, pw, bottomWing + 2);
+      }
+    }
+  }
+}
+
+/**
+ * Mirrors only the outer edge band into the left/right or top/bottom wings with soft blur,
+ * avoiding ghostly zoomed-in center text/faces while maintaining rich color continuity.
+ */
+function renderMirroredSoftBackdrop(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  layout: SquareContainLayout,
+  gradient: { start: string; end: string },
+): void {
+  const size = layout.canvasSize;
+  const grad =
+    srcW >= srcH
+      ? ctx.createLinearGradient(0, 0, 0, size)
+      : ctx.createLinearGradient(0, 0, size, 0);
+  grad.addColorStop(0, gradient.start);
+  grad.addColorStop(1, gradient.end);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  if (typeof ctx.filter !== 'string') return;
+
+  const blurPx = Math.max(10, Math.round(size * 0.015));
+  ctx.save();
+  ctx.filter = `blur(${blurPx}px) brightness(0.88) saturate(1.06)`;
+
+  if (srcH > srcW) {
+    // Portrait: mirror outer 24% left strip onto left wing and right strip onto right wing
+    const wingW = Math.max(layout.drawX + 18, Math.round(size * 0.3));
+    const sampleStripW = Math.max(8, Math.round(srcW * 0.24));
+
+    // Left mirrored wing
+    ctx.save();
+    ctx.translate(layout.drawX, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(source, 0, 0, sampleStripW, srcH, -12, -16, wingW + 24, size + 32);
+    ctx.restore();
+
+    // Right mirrored wing
+    const rightStart = layout.drawX + layout.drawWidth;
+    ctx.save();
+    ctx.translate(rightStart, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(
+      source,
+      srcW - sampleStripW,
+      0,
+      sampleStripW,
+      srcH,
+      -(wingW + 12),
+      -16,
+      wingW + 24,
+      size + 32,
+    );
+    ctx.restore();
+  } else {
+    // Landscape: mirror outer 24% top strip onto top wing and bottom strip onto bottom wing
+    const wingH = Math.max(layout.drawY + 18, Math.round(size * 0.3));
+    const sampleStripH = Math.max(8, Math.round(srcH * 0.24));
+
+    ctx.save();
+    ctx.translate(0, layout.drawY);
+    ctx.scale(1, -1);
+    ctx.drawImage(source, 0, 0, srcW, sampleStripH, -16, -12, size + 32, wingH + 24);
+    ctx.restore();
+
+    const bottomStart = layout.drawY + layout.drawHeight;
+    ctx.save();
+    ctx.translate(0, bottomStart);
+    ctx.scale(1, -1);
+    ctx.drawImage(
+      source,
+      0,
+      srcH - sampleStripH,
+      srcW,
+      sampleStripH,
+      -16,
+      -(wingH + 12),
+      size + 32,
+      wingH + 24,
+    );
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // Gentle scrim keeps foreground flyer crisp without making bars muddy
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.10)';
+  ctx.fillRect(0, 0, size, size);
+}
+
 function renderSquareCanvas(
   source: CanvasImageSource,
   srcW: number,
   srcH: number,
   targetMaxSize: number,
-): { canvas: HTMLCanvasElement; layout: SquareContainLayout } {
-  const layout = computeSquareContainLayout(srcW, srcH, targetMaxSize);
+  forceTargetSize = false,
+): { canvas: HTMLCanvasElement; layout: SquareContainLayout; backdropStyle: SquareBackdropStyle } {
+  const layout = computeSquareContainLayout(srcW, srcH, targetMaxSize, forceTargetSize);
   const canvas = document.createElement('canvas');
   canvas.width = layout.canvasSize;
   canvas.height = layout.canvasSize;
@@ -336,66 +660,55 @@ function renderSquareCanvas(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  if (layout.needsBackdrop) {
-    // 1. Sample deterministic edge gradient fallback first (covers 100% of canvas even if filter unsupported)
-    const sampleSize = 32;
-    const probe = document.createElement('canvas');
-    probe.width = sampleSize;
-    probe.height = sampleSize;
-    const pctx = probe.getContext('2d', { willReadFrequently: true });
-    let gradColors = { start: 'rgb(20, 24, 38)', end: 'rgb(15, 18, 30)' };
-    if (pctx) {
-      pctx.drawImage(source, 0, 0, sampleSize, sampleSize);
-      try {
-        gradColors = sampleEdgeGradientColors(
-          pctx.getImageData(0, 0, sampleSize, sampleSize).data,
-          sampleSize,
-          sampleSize,
-        );
-      } catch {
-        // Safe default gradient
-      }
-    }
-
-    const grad =
-      srcW >= srcH
-        ? ctx.createLinearGradient(0, 0, 0, layout.canvasSize)
-        : ctx.createLinearGradient(0, 0, layout.canvasSize, 0);
-    grad.addColorStop(0, gradColors.start);
-    grad.addColorStop(1, gradColors.end);
-    ctx.fillStyle = grad;
+  if (!layout.needsBackdrop) {
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, layout.canvasSize, layout.canvasSize);
-
-    // 2. Render blurred, scaled-cover ambient copy of the flyer matching VAMO FitImageComponent
-    if (typeof ctx.filter === 'string') {
-      ctx.save();
-      const blurPx = Math.max(12, Math.round(layout.canvasSize * 0.024));
-      ctx.filter = `blur(${blurPx}px) brightness(0.76) saturate(1.1)`;
-      const coverScale = Math.max(layout.canvasSize / srcW, layout.canvasSize / srcH) * 1.18;
-      const bgW = srcW * coverScale;
-      const bgH = srcH * coverScale;
-      const bgX = (layout.canvasSize - bgW) / 2;
-      const bgY = (layout.canvasSize - bgH) / 2;
-      ctx.drawImage(source, bgX, bgY, bgW, bgH);
-      ctx.restore();
-
-      // Subtle scrim ensures crisp visual separation between ambient fill and flyer edges
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
-      ctx.fillRect(0, 0, layout.canvasSize, layout.canvasSize);
-    }
-
-    // 3. Draw full uncropped foreground flyer with crisp shadow so text remains 100% readable
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
-    ctx.shadowBlur = Math.max(8, Math.round(layout.canvasSize * 0.018));
-    ctx.shadowOffsetY = Math.max(2, Math.round(layout.canvasSize * 0.004));
-    ctx.drawImage(source, layout.drawX, layout.drawY, layout.drawWidth, layout.drawHeight);
-    ctx.restore();
-  } else {
     ctx.drawImage(source, 0, 0, layout.canvasSize, layout.canvasSize);
+    return { canvas, layout, backdropStyle: 'none' };
   }
 
-  return { canvas, layout };
+  // Probe flyer edges at 64px to choose smart edge_bleed vs mirrored_soft
+  const probeW = srcW >= srcH ? 64 : Math.max(24, Math.round((64 * srcW) / srcH));
+  const probeH = srcH >= srcW ? 64 : Math.max(24, Math.round((64 * srcH) / srcW));
+  const probe = document.createElement('canvas');
+  probe.width = probeW;
+  probe.height = probeH;
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+
+  let backdropAnalysis: EdgeBackdropAnalysis = {
+    style: 'mirrored_soft',
+    edgeStdDev: 50,
+    gradient: { start: 'rgb(20, 24, 38)', end: 'rgb(15, 18, 30)' },
+  };
+  let probeData: Uint8ClampedArray | null = null;
+
+  if (pctx) {
+    pctx.fillStyle = '#ffffff';
+    pctx.fillRect(0, 0, probeW, probeH);
+    pctx.drawImage(source, 0, 0, probeW, probeH);
+    try {
+      probeData = pctx.getImageData(0, 0, probeW, probeH).data;
+      backdropAnalysis = analyzeEdgeBackdropStyle(probeData, probeW, probeH);
+    } catch {
+      // Safe fallback
+    }
+  }
+
+  if (backdropAnalysis.style === 'edge_bleed' && probeData) {
+    renderEdgeBleedBackdrop(ctx, probeData, probeW, probeH, layout, srcH > srcW);
+    // Draw uncropped foreground flyer seamlessly onto matching extended background
+    ctx.drawImage(source, layout.drawX, layout.drawY, layout.drawWidth, layout.drawHeight);
+  } else {
+    renderMirroredSoftBackdrop(ctx, source, srcW, srcH, layout, backdropAnalysis.gradient);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+    ctx.shadowBlur = Math.max(8, Math.round(layout.canvasSize * 0.014));
+    ctx.shadowOffsetY = Math.max(2, Math.round(layout.canvasSize * 0.003));
+    ctx.drawImage(source, layout.drawX, layout.drawY, layout.drawWidth, layout.drawHeight);
+    ctx.restore();
+  }
+
+  return { canvas, layout, backdropStyle: backdropAnalysis.style };
 }
 
 function renderDetailCanvas(
@@ -414,24 +727,56 @@ function renderDetailCanvas(
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  // White fill behind any transparent PNG regions before JPEG encoding
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, dims.width, dims.height);
   ctx.drawImage(source, 0, 0, dims.width, dims.height);
   return { canvas, dims };
 }
 
+function cropSourceToCanvas(
+  source: CanvasImageSource,
+  crop: ScreenshotCropAnalysis['cropRect'],
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = crop.width;
+  canvas.height = crop.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('2D canvas context unavailable');
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height);
+  return canvas;
+}
+
 /**
- * Deterministically optimizes an uploaded event flyer into VAMO's required web & mobile formats:
- * - `squareCard` (1:1 up to 1200x1200, ambient blur fill for non-square, zero text cutoff)
- * - `detailHero` (native aspect ratio up to 1200px, zero stretching/cropping)
- * - `thumbnail` (1:1 up to 480x480 matching VAMO web card default width)
- *
- * Always preserves `original` untouched. Zero generative AI or paid API calls.
+ * Deterministically isolates and optimizes an uploaded event flyer or screenshot:
+ * 1. Auto-detects and removes social screenshot chrome (IG/FB stories, feed chrome, phone bars)
+ * 2. Preserves the untouched `original` File
+ * 3. Produces `ocrFile` (high-res isolated flyer <=1600px) for accurate text recognition
+ * 4. Produces VAMO-compatible 1200x1200 `squareCard` (smart background extension), `detailHero`, and `thumbnail`
  */
-export async function optimizeFlyerImage(original: File): Promise<OptimizedFlyerBundle> {
+export async function optimizeFlyerImage(
+  original: File,
+  options: OptimizeFlyerOptions = {},
+): Promise<OptimizedFlyerBundle> {
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const base = baseFileName(original);
+  const autoCropEnabled = options.autoCrop !== false;
+
+  const emptyCrop: ScreenshotCropAnalysis = {
+    cropped: false,
+    confidence: 'none',
+    sourceKind: 'original',
+    cropRect: { x: 0, y: 0, width: 0, height: 0 },
+    originalWidth: 0,
+    originalHeight: 0,
+    croppedWidth: 0,
+    croppedHeight: 0,
+    removedAreaFraction: 0,
+    reason: 'Browser image decoding unavailable.',
+  };
 
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     const fallbackVariant = (kind: OptimizedImageVariant['kind']): OptimizedImageVariant => ({
@@ -441,12 +786,18 @@ export async function optimizeFlyerImage(original: File): Promise<OptimizedFlyer
       height: 0,
       bytes: original.size,
       hasAmbientBackdrop: false,
+      backdropStyle: 'none',
     });
     return {
       original,
       originalWidth: 0,
       originalHeight: 0,
       originalBytes: original.size,
+      isolatedFile: original,
+      ocrFile: original,
+      screenshotCrop: emptyCrop,
+      effectiveWidth: 0,
+      effectiveHeight: 0,
       orientation: 'square',
       recommendedMode: 'full_optimized',
       processingMs: 0,
@@ -460,33 +811,80 @@ export async function optimizeFlyerImage(original: File): Promise<OptimizedFlyer
 
   const decoded = await loadDrawableImage(original);
   try {
-    const { source, width, height } = decoded;
-    const orientation = classifyFlyerOrientation(width, height);
+    const { source: rawSource, width: origW, height: origH } = decoded;
 
-    const { canvas: sqCanvas, layout: sqLayout } = renderSquareCanvas(
-      source,
-      width,
-      height,
-      QUICK_POST_MAX_DIMENSION,
-    );
+    // Step 1: Deterministic screenshot chrome & letterbox detection on downsampled RGBA matrix
+    let cropAnalysis: ScreenshotCropAnalysis = {
+      cropped: false,
+      confidence: 'none',
+      sourceKind: 'original',
+      cropRect: { x: 0, y: 0, width: origW, height: origH },
+      originalWidth: origW,
+      originalHeight: origH,
+      croppedWidth: origW,
+      croppedHeight: origH,
+      removedAreaFraction: 0,
+      reason: autoCropEnabled ? 'Original flyer requires no screenshot cropping.' : 'Auto-crop disabled.',
+    };
+
+    if (autoCropEnabled) {
+      const sampleW = Math.min(180, origW);
+      const sampleH = Math.max(24, Math.round((origH * sampleW) / origW));
+      const scanCanvas = document.createElement('canvas');
+      scanCanvas.width = sampleW;
+      scanCanvas.height = sampleH;
+      const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+      if (scanCtx) {
+        scanCtx.drawImage(rawSource, 0, 0, sampleW, sampleH);
+        try {
+          const scanData = scanCtx.getImageData(0, 0, sampleW, sampleH).data;
+          cropAnalysis = detectScreenshotCropFromRgba(scanData, sampleW, sampleH, origW, origH);
+        } catch {
+          // Keep full original safely
+        }
+      }
+    }
+
+    const activeSource: CanvasImageSource = cropAnalysis.cropped
+      ? cropSourceToCanvas(rawSource, cropAnalysis.cropRect)
+      : rawSource;
+    const effW = cropAnalysis.cropped ? cropAnalysis.croppedWidth : origW;
+    const effH = cropAnalysis.cropped ? cropAnalysis.croppedHeight : origH;
+    const orientation = classifyFlyerOrientation(effW, effH);
+
+    // Step 2: Render publish-ready 1200x1200 square, full detail hero, thumbnail, and high-res OCR payload
+    const force1200 = Math.max(effW, effH) >= 640;
+    const {
+      canvas: sqCanvas,
+      layout: sqLayout,
+      backdropStyle: sqBackdropStyle,
+    } = renderSquareCanvas(activeSource, effW, effH, QUICK_POST_MAX_DIMENSION, force1200);
     const { canvas: detailCanvas, dims: detailDims } = renderDetailCanvas(
-      source,
-      width,
-      height,
+      activeSource,
+      effW,
+      effH,
       QUICK_POST_MAX_DIMENSION,
     );
-    const { canvas: thumbCanvas, layout: thumbLayout } = renderSquareCanvas(
-      source,
-      width,
-      height,
-      QUICK_POST_CARD_THUMB_SIZE,
+    const {
+      canvas: thumbCanvas,
+      layout: thumbLayout,
+      backdropStyle: thumbBackdropStyle,
+    } = renderSquareCanvas(activeSource, effW, effH, QUICK_POST_CARD_THUMB_SIZE, false);
+    const { canvas: ocrCanvas } = renderDetailCanvas(
+      activeSource,
+      effW,
+      effH,
+      QUICK_POST_OCR_MAX_DIMENSION,
     );
 
-    const [squareFile, detailFile, thumbFile] = await Promise.all([
+    const [squareFile, detailFile, thumbFile, ocrFile] = await Promise.all([
       encodeCanvasToFile(sqCanvas, `${base}-vamo-square.jpg`),
       encodeCanvasToFile(detailCanvas, `${base}-vamo-detail.jpg`),
       encodeCanvasToFile(thumbCanvas, `${base}-vamo-thumb.jpg`, 180 * 1024),
+      encodeCanvasToFile(ocrCanvas, `${base}-vamo-ocr.jpg`, OCR_MAX_BYTES, OCR_JPEG_QUALITY),
     ]);
+
+    const isolatedFile = cropAnalysis.cropped ? ocrFile : original;
 
     const elapsed = Math.max(
       1,
@@ -495,9 +893,14 @@ export async function optimizeFlyerImage(original: File): Promise<OptimizedFlyer
 
     return {
       original,
-      originalWidth: width,
-      originalHeight: height,
+      originalWidth: origW,
+      originalHeight: origH,
       originalBytes: original.size,
+      isolatedFile,
+      ocrFile,
+      screenshotCrop: cropAnalysis,
+      effectiveWidth: effW,
+      effectiveHeight: effH,
       orientation,
       recommendedMode: sqLayout.needsBackdrop ? 'auto_fit_square' : 'full_optimized',
       processingMs: elapsed,
@@ -509,6 +912,7 @@ export async function optimizeFlyerImage(original: File): Promise<OptimizedFlyer
           height: sqLayout.canvasSize,
           bytes: squareFile.size,
           hasAmbientBackdrop: sqLayout.needsBackdrop,
+          backdropStyle: sqBackdropStyle,
         },
         detailHero: {
           kind: 'detail_hero',
@@ -517,6 +921,7 @@ export async function optimizeFlyerImage(original: File): Promise<OptimizedFlyer
           height: detailDims.height,
           bytes: detailFile.size,
           hasAmbientBackdrop: false,
+          backdropStyle: 'none',
         },
         thumbnail: {
           kind: 'thumbnail',
@@ -525,6 +930,7 @@ export async function optimizeFlyerImage(original: File): Promise<OptimizedFlyer
           height: thumbLayout.canvasSize,
           bytes: thumbFile.size,
           hasAmbientBackdrop: thumbLayout.needsBackdrop,
+          backdropStyle: thumbBackdropStyle,
         },
       },
     };

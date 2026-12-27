@@ -4,6 +4,7 @@ import {
   computeDetailDimensions,
   computeSquareContainLayout,
   sampleEdgeGradientColors,
+  analyzeEdgeBackdropStyle,
   QUICK_POST_MAX_DIMENSION,
   QUICK_POST_CARD_THUMB_SIZE,
 } from './flyer-image-optimizer';
@@ -104,5 +105,39 @@ describe('Quick Post deterministic flyer image optimizer', () => {
     const colors = sampleEdgeGradientColors(pixels, 4, 4);
     expect(colors.start).toBe('rgb(136, 68, 34)');
     expect(colors.end).toBe('rgb(136, 68, 34)');
+  });
+
+  it('selects seamless edge_bleed for uniform/gradient flyer edges and mirrored_soft for photographic edges', () => {
+    // 16x24 solid navy flyer -> edge_bleed
+    const solid = new Uint8ClampedArray(16 * 24 * 4);
+    for (let i = 0; i < 16 * 24; i++) {
+      solid[i * 4] = 18;
+      solid[i * 4 + 1] = 28;
+      solid[i * 4 + 2] = 56;
+      solid[i * 4 + 3] = 255;
+    }
+    expect(analyzeEdgeBackdropStyle(solid, 16, 24).style).toBe('edge_bleed');
+
+    // 16x24 high-contrast checkerboard photo edge -> mirrored_soft
+    const noisy = new Uint8ClampedArray(16 * 24 * 4);
+    for (let y = 0; y < 24; y++) {
+      for (let x = 0; x < 16; x++) {
+        const idx = (y * 16 + x) * 4;
+        const bright = (x + y) % 2 === 0 ? 240 : 15;
+        noisy[idx] = bright;
+        noisy[idx + 1] = bright;
+        noisy[idx + 2] = bright;
+        noisy[idx + 3] = 255;
+      }
+    }
+    expect(analyzeEdgeBackdropStyle(noisy, 16, 24).style).toBe('mirrored_soft');
+  });
+
+  it('supports forcing exact 1200x1200 square target for VAMO cards', () => {
+    const forced = computeSquareContainLayout(720, 900, QUICK_POST_MAX_DIMENSION, true);
+    expect(forced.canvasSize).toBe(1200);
+    expect(forced.drawHeight).toBe(1200);
+    expect(forced.drawWidth).toBe(960);
+    expect(forced.drawX).toBe(120);
   });
 });

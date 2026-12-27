@@ -13,15 +13,12 @@ import { BusinessService } from '../../../core/services/business.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/i18n/i18n.service';
 import { PublishingAccessService } from '../../../core/services/publishing-access.service';
-import { EVENT_CATEGORIES, PRICE_UNITS } from '../../../core/models/event.model';
 import {
   FLYER_MIME_TYPES,
   MAX_FLYER_BYTES,
   FlyerAnalysisMeta,
   FlyerDetails,
-  FlyerFieldKey,
   normalizeFlyerDetails,
-  missingFlyerFields,
   flyerMimeMatches,
 } from '../../../core/quick-post/flyer-contract';
 import {
@@ -35,15 +32,21 @@ import {
   ImageEditorResult,
 } from '../../../shared/components/image-editor/image-editor.component';
 
-export type QuickPostSelection = {
+export type QuickPostImageUpdate = {
   /** Publish-ready optimized (or manually cropped) file for the listing gallery. */
   file: File;
   /** Untouched original uploaded flyer preserved for future re-cropping or full-image fallback. */
   originalFile: File;
   imageMode: QuickPostImageMode;
-  useVenueAsAddress: boolean;
+};
+
+export type QuickPostSelection = QuickPostImageUpdate & {
   details: FlyerDetails;
   meta?: FlyerAnalysisMeta | null;
+  /** Non-null when an active/draft listing for this provider already shares the same title & date. */
+  duplicateWarning?: string | null;
+  /** True when social screenshot chrome was automatically removed. */
+  screenshotCropped?: boolean;
 };
 
 type QuickPostErrorCode =
@@ -54,224 +57,142 @@ type QuickPostErrorCode =
   | 'rateLimited'
   | 'unreadable'
   | 'unavailable'
-  | 'duplicate'
-  | 'checkFailed';
+  | 'duplicate';
 
 const COPY = {
   en: {
-    badge: 'Staging Pilot',
     title: 'Quick Post from a flyer',
     intro:
-      'Upload your event flyer. We optimize the image for VAMO web & mobile and extract key event details for your review.',
-    choose: 'Choose or drop event flyer',
-    replace: 'Replace flyer',
+      'Upload a flyer or Instagram/Facebook screenshot. We crop, format it for VAMO, and fill the form below automatically.',
+    choose: 'Upload flyer or screenshot',
+    chooseHint: 'JPG, PNG, or WebP · Screenshots auto-cropped',
+    replace: 'Change flyer',
+    adjustImage: 'Adjust image',
+    hideImage: 'Done',
+    filledStatus: 'Flyer applied to the form below',
+    filledHint: 'Review any highlighted fields, then publish.',
     consent:
-      'I have permission to use this flyer and allow it to be sent to our AI service to read event details.',
-    analyze: 'Read flyer details',
-    busy: 'Reading flyer…',
-    optimizing: 'Optimizing flyer formats…',
-    previewHeading: 'Publish-ready image preview',
-    previewCard: 'Feed Card (1:1)',
+      'I have permission to use this flyer and allow AI to read its event details.',
+    analyze: 'Extract & fill post',
+    busy: 'Reading flyer & filling form…',
+    optimizing: 'Preparing your flyer…',
+    previewHeading: 'Publish-ready preview',
+    previewCard: 'Feed Card',
     previewDetail: 'Event Detail',
     modeAutoSquare: 'Auto-Fit 1:1',
     modeFull: 'Full Flyer',
     modeManual: 'Manual Crop',
     adjustCrop: 'Adjust crop',
-    originalPreserved: 'Original preserved',
-    orientationPortrait: 'Portrait',
-    orientationLandscape: 'Landscape',
-    orientationSquare: 'Square',
-    review: 'Review extracted details',
-    uncertainBanner: 'Please verify highlighted fields — some details were missing or unclear on the flyer.',
-    uncertainTag: 'Check flyer',
-    requiredTag: 'Required',
-    name: 'Event title',
-    description: 'Description',
-    category: 'Category',
-    date: 'Date',
-    start: 'Start time',
-    end: 'End time (optional)',
-    priceType: 'Admission',
-    free: 'Free',
-    paid: 'Paid',
-    contact: 'Contact for price',
-    price: 'Price',
-    currency: 'Currency',
-    select: 'Select or confirm',
-    priceUnit: 'Price covers',
-    per_person: 'Per person',
-    per_group: 'Per group',
-    per_week: 'Per week',
-    per_month: 'Per month',
-    venue: 'Venue / location on flyer',
-    venuePlaceholder: 'Venue name or address from flyer',
-    useVenueAsAddress: 'Use flyer venue as event address in the post editor',
-    providerContext: 'Business profile',
-    reviewVenue: 'Confirm the location matches your event and verify the map pin in the editor.',
-    confirm: 'I verified the event title, date, time, location, admission, and image preview.',
-    use: 'Fill post form',
-    missing: 'Complete all required fields before continuing. Past dates cannot be imported.',
+    croppedBadge: 'Screenshot cropped',
+    suggestedCropBadge: 'Suggested crop — adjust if needed',
+    useFullScreenshot: 'Use full screenshot',
+    useAutoCrop: 'Auto-crop screenshot',
     notEvent:
-      'This image does not appear to describe a single upcoming event. Create your post manually below.',
+      'This image does not look like a single event flyer. You can still fill out the form manually below.',
     quotaNoticeSub:
-      'No active subscription detected on this staging account. You can still fill the editor and save a draft; publishing will prompt for a plan.',
+      'No active subscription on this account — you can still fill the form and save a draft.',
     quotaNoticeLimit:
-      'Your active monthly posting limit is reached. You can still fill the editor and save a draft; publishing will require an add-on post or plan upgrade.',
-    manual: 'You can skip Quick Post and use the standard post editor below anytime.',
+      'Monthly posting limit reached — you can still fill the form and save a draft.',
+    manual: 'Or skip Quick Post and fill in the form manually below.',
     errors: {
-      invalid: 'Choose a valid JPG, PNG, or WebP flyer image up to 8 MB.',
-      oversize: 'This flyer exceeds the 8 MB upload limit. Please choose a smaller file.',
-      auth: 'Your staging session expired. Sign in again to analyze flyers.',
+      invalid: 'Please choose a valid JPG, PNG, or WebP image up to 8 MB.',
+      oversize: 'This image exceeds the 8 MB limit. Please choose a smaller file.',
+      auth: 'Your session expired. Sign in again to use Quick Post.',
       pilot: 'Quick Post is currently limited to approved staging pilot accounts.',
-      rateLimited: 'Too many flyer scans in a short period. Please wait a minute and try again.',
-      unreadable: 'We could not read clear event text from this flyer. Please fill in the form manually.',
-      unavailable: 'Flyer analysis is temporarily unavailable. You can still create your post manually below.',
+      rateLimited: 'Too many flyer scans in a short time. Please wait a minute and try again.',
+      unreadable: 'We could not read clear event text from this image. Please fill in the form below.',
+      unavailable: 'Flyer analysis is temporarily unavailable. You can still fill the form manually below.',
       duplicate: 'A post with the same title and date already exists for your business',
-      checkFailed: 'Could not verify existing posts for duplicates. Please use the standard editor below.',
     },
   },
   es: {
-    badge: 'Piloto Staging',
     title: 'Publicación rápida desde un flyer',
     intro:
-      'Sube el flyer de tu evento. Optimizamos la imagen para VAMO web y móvil y extraemos los datos para tu revisión.',
-    choose: 'Elegir o arrastrar flyer',
+      'Sube un flyer o captura de Instagram/Facebook. La recortamos, adaptamos para VAMO y completamos el formulario abajo.',
+    choose: 'Subir flyer o captura',
+    chooseHint: 'JPG, PNG o WebP · Recorte automático de capturas',
     replace: 'Cambiar flyer',
+    adjustImage: 'Ajustar imagen',
+    hideImage: 'Listo',
+    filledStatus: 'Datos del flyer cargados en el formulario',
+    filledHint: 'Revisa los campos resaltados y publica.',
     consent:
-      'Tengo permiso para usar este flyer y autorizo enviarlo a nuestro servicio de IA para leer los detalles.',
-    analyze: 'Leer datos del flyer',
-    busy: 'Leyendo flyer…',
-    optimizing: 'Optimizando formatos de imagen…',
+      'Tengo permiso para usar este flyer y autorizo a la IA a leer los datos del evento.',
+    analyze: 'Leer y completar formulario',
+    busy: 'Leyendo flyer y completando formulario…',
+    optimizing: 'Preparando tu flyer…',
     previewHeading: 'Vista previa lista para publicar',
-    previewCard: 'Tarjeta (1:1)',
-    previewDetail: 'Detalle del evento',
+    previewCard: 'Tarjeta',
+    previewDetail: 'Detalle',
     modeAutoSquare: 'Autoajuste 1:1',
     modeFull: 'Flyer completo',
     modeManual: 'Recorte manual',
     adjustCrop: 'Ajustar recorte',
-    originalPreserved: 'Original conservado',
-    orientationPortrait: 'Vertical',
-    orientationLandscape: 'Horizontal',
-    orientationSquare: 'Cuadrado',
-    review: 'Revisar datos extraídos',
-    uncertainBanner: 'Verifica los campos resaltados: algunos datos faltaban o no estaban claros en el flyer.',
-    uncertainTag: 'Verificar',
-    requiredTag: 'Obligatorio',
-    name: 'Título del evento',
-    description: 'Descripción',
-    category: 'Categoría',
-    date: 'Fecha',
-    start: 'Hora de inicio',
-    end: 'Hora de fin (opcional)',
-    priceType: 'Entrada',
-    free: 'Gratis',
-    paid: 'De pago',
-    contact: 'Consultar precio',
-    price: 'Precio',
-    currency: 'Moneda',
-    select: 'Seleccionar o confirmar',
-    priceUnit: 'Precio por',
-    per_person: 'Persona',
-    per_group: 'Grupo',
-    per_week: 'Semana',
-    per_month: 'Mes',
-    venue: 'Lugar / ubicación en el flyer',
-    venuePlaceholder: 'Nombre del lugar o dirección del flyer',
-    useVenueAsAddress: 'Usar el lugar del flyer como dirección del evento en el editor',
-    providerContext: 'Perfil del negocio',
-    reviewVenue: 'Confirma que el lugar corresponde a tu evento y revisa el pin del mapa en el editor.',
-    confirm: 'Verifiqué el título, fecha, hora, ubicación, entrada y la vista previa de la imagen.',
-    use: 'Completar formulario',
-    missing: 'Completa todos los campos obligatorios. No se pueden importar fechas pasadas.',
+    croppedBadge: 'Captura recortada',
+    suggestedCropBadge: 'Recorte sugerido — ajústalo si es necesario',
+    useFullScreenshot: 'Usar captura completa',
+    useAutoCrop: 'Recortar captura',
     notEvent:
-      'Esta imagen no parece describir un solo evento futuro. Crea tu publicación manualmente abajo.',
+      'Esta imagen no parece ser un flyer de un solo evento. Puedes completar el formulario manualmente abajo.',
     quotaNoticeSub:
-      'No hay una suscripción activa en esta cuenta. Puedes completar el editor y guardar un borrador; publicar requerirá un plan.',
+      'No hay suscripción activa en esta cuenta — aún puedes completar el formulario y guardar un borrador.',
     quotaNoticeLimit:
-      'Alcanzaste el límite mensual de publicaciones. Puedes guardar un borrador; publicar requerirá un paquete adicional o cambio de plan.',
-    manual: 'Puedes omitir Quick Post y usar el editor normal abajo en cualquier momento.',
+      'Alcanzaste el límite mensual — aún puedes completar el formulario y guardar un borrador.',
+    manual: 'O completa el formulario manualmente abajo.',
     errors: {
       invalid: 'Elige una imagen JPG, PNG o WebP válida de hasta 8 MB.',
-      oversize: 'El archivo supera el límite de 8 MB. Elige una imagen más liviana.',
-      auth: 'Tu sesión de staging expiró. Inicia sesión de nuevo para analizar flyers.',
+      oversize: 'La imagen supera el límite de 8 MB. Elige un archivo más liviano.',
+      auth: 'Tu sesión expiró. Inicia sesión de nuevo para usar Quick Post.',
       pilot: 'Quick Post está habilitado solo para cuentas piloto aprobadas en staging.',
       rateLimited: 'Demasiados análisis en poco tiempo. Espera un minuto e inténtalo de nuevo.',
-      unreadable: 'No pudimos leer texto claro del evento en este flyer. Completa el formulario manualmente.',
-      unavailable: 'El análisis no está disponible por ahora. Puedes crear la publicación manualmente abajo.',
+      unreadable: 'No pudimos leer texto claro del evento. Completa el formulario abajo.',
+      unavailable: 'El análisis no está disponible por ahora. Puedes completar el formulario manualmente abajo.',
       duplicate: 'Ya existe una publicación con el mismo título y fecha para tu negocio',
-      checkFailed: 'No se pudo comprobar duplicados. Usa el editor normal de abajo.',
     },
   },
   fr: {
-    badge: 'Pilote Staging',
     title: 'Publication rapide depuis un flyer',
     intro:
-      'Importez votre flyer. Nous optimisons l’image pour VAMO web et mobile et extrayons les informations pour vérification.',
-    choose: 'Choisir ou déposer un flyer',
+      'Importez un flyer ou une capture Instagram/Facebook. Nous la recadrons pour VAMO et remplissons le formulaire ci-dessous.',
+    choose: 'Importer un flyer ou une capture',
+    chooseHint: 'JPG, PNG ou WebP · Recadrage auto des captures',
     replace: 'Changer de flyer',
+    adjustImage: 'Ajuster l’image',
+    hideImage: 'Terminé',
+    filledStatus: 'Flyer appliqué au formulaire ci-dessous',
+    filledHint: 'Vérifiez les champs surlignés puis publiez.',
     consent:
-      'Je dispose des droits sur ce flyer et j’autorise son envoi à notre service IA pour lire les détails.',
-    analyze: 'Lire les infos du flyer',
-    busy: 'Analyse du flyer…',
-    optimizing: 'Optimisation des formats d’image…',
+      'J’ai l’autorisation d’utiliser ce flyer et j’accepte la lecture automatique par IA.',
+    analyze: 'Extraire et remplir',
+    busy: 'Lecture du flyer et remplissage…',
+    optimizing: 'Préparation de votre flyer…',
     previewHeading: 'Aperçu prêt à publier',
-    previewCard: 'Carte fil (1:1)',
-    previewDetail: 'Détail événement',
+    previewCard: 'Carte fil',
+    previewDetail: 'Détail',
     modeAutoSquare: 'Auto-cadre 1:1',
     modeFull: 'Flyer complet',
     modeManual: 'Recadrage manuel',
     adjustCrop: 'Recadrer',
-    originalPreserved: 'Original conservé',
-    orientationPortrait: 'Portrait',
-    orientationLandscape: 'Paysage',
-    orientationSquare: 'Carré',
-    review: 'Vérifier les informations extraites',
-    uncertainBanner: 'Vérifiez les champs surlignés : certaines informations étaient absentes ou incertaines sur le flyer.',
-    uncertainTag: 'À vérifier',
-    requiredTag: 'Requis',
-    name: 'Titre de l’événement',
-    description: 'Description',
-    category: 'Catégorie',
-    date: 'Date',
-    start: 'Heure de début',
-    end: 'Heure de fin (facultative)',
-    priceType: 'Entrée',
-    free: 'Gratuite',
-    paid: 'Payante',
-    contact: 'Contacter pour le prix',
-    price: 'Prix',
-    currency: 'Devise',
-    select: 'Sélectionner ou confirmer',
-    priceUnit: 'Prix par',
-    per_person: 'Personne',
-    per_group: 'Groupe',
-    per_week: 'Semaine',
-    per_month: 'Mois',
-    venue: 'Lieu sur le flyer',
-    venuePlaceholder: 'Nom du lieu ou adresse figurant sur le flyer',
-    useVenueAsAddress: 'Utiliser le lieu du flyer comme adresse dans l’éditeur',
-    providerContext: 'Profil établissement',
-    reviewVenue: 'Confirmez le lieu et vérifiez le repère sur la carte dans l’éditeur.',
-    confirm: 'J’ai vérifié le titre, la date, les horaires, le lieu, le tarif et l’aperçu image.',
-    use: 'Remplir le formulaire',
-    missing: 'Complétez tous les champs obligatoires. Les dates passées ne peuvent pas être importées.',
+    croppedBadge: 'Capture recadrée',
+    suggestedCropBadge: 'Recadrage suggéré — ajustez si besoin',
+    useFullScreenshot: 'Capture entière',
+    useAutoCrop: 'Recadrer la capture',
     notEvent:
-      'Ce flyer ne semble pas décrire un seul événement à venir. Créez la publication manuellement ci-dessous.',
+      'Cette image ne semble pas présenter un seul événement. Vous pouvez remplir le formulaire manuellement ci-dessous.',
     quotaNoticeSub:
-      'Aucun abonnement actif sur ce compte staging. Vous pouvez enregistrer un brouillon ; la publication nécessitera un forfait.',
+      'Aucun abonnement actif — vous pouvez remplir le formulaire et enregistrer un brouillon.',
     quotaNoticeLimit:
-      'Votre quota mensuel de publications est atteint. Vous pouvez enregistrer un brouillon ; la publication nécessitera une option supplémentaire.',
-    manual: 'Vous pouvez ignorer Quick Post et utiliser l’éditeur standard ci-dessous.',
+      'Quota mensuel atteint — vous pouvez remplir le formulaire et enregistrer un brouillon.',
+    manual: 'Ou remplissez le formulaire manuellement ci-dessous.',
     errors: {
       invalid: 'Choisissez une image JPG, PNG ou WebP valide de 8 Mo maximum.',
-      oversize: 'Ce fichier dépasse la limite de 8 Mo. Choisissez un fichier plus léger.',
-      auth: 'Votre session staging a expiré. Reconnectez-vous pour analyser un flyer.',
+      oversize: 'Cette image dépasse la limite de 8 Mo. Choisissez un fichier plus léger.',
+      auth: 'Votre session a expiré. Reconnectez-vous pour utiliser Quick Post.',
       pilot: 'Quick Post est limité aux comptes pilotes autorisés en staging.',
       rateLimited: 'Trop d’analyses en peu de temps. Patientez une minute avant de réessayer.',
-      unreadable: 'Impossible de lire clairement le texte de cet événement. Saisissez les champs manuellement.',
-      unavailable: 'Analyse indisponible pour le moment. Vous pouvez créer votre publication manuellement.',
+      unreadable: 'Impossible de lire clairement cet événement. Remplissez le formulaire ci-dessous.',
+      unavailable: 'Analyse indisponible pour le moment. Vous pouvez remplir le formulaire manuellement.',
       duplicate: 'Une publication avec le même titre et la même date existe déjà pour votre établissement',
-      checkFailed: 'Impossible de vérifier les doublons. Utilisez l’éditeur standard ci-dessous.',
     },
   },
 };
@@ -292,342 +213,218 @@ export function normalizeDuplicateTitle(value: string): string {
   imports: [CommonModule, FormsModule, FitImageComponent, ImageEditorComponent],
   template: `
     <section class="qp-panel card" aria-label="VAMO Quick Post">
-      <div class="qp-header">
-        <div class="qp-icon" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
-            <circle cx="8.5" cy="8.5" r="1.5"></circle>
-            <polyline points="21 15 16 10 5 21"></polyline>
-          </svg>
+      <!-- Compact Collapsed Bar once flyer has populated the form -->
+      <ng-container *ngIf="applied && !showImageTools; else expandedFlow">
+        <div class="qp-applied-bar">
+          <img
+            *ngIf="activePreviewUrl"
+            [src]="activePreviewUrl"
+            alt=""
+            class="qp-applied-thumb"
+          />
+          <div class="qp-applied-copy">
+            <strong>{{ c.filledStatus }}</strong>
+            <span>{{ c.filledHint }}</span>
+          </div>
+          <div class="qp-applied-actions">
+            <button type="button" class="btn btn-secondary btn-sm" (click)="showImageTools = true">
+              {{ c.adjustImage }}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="clearFlyer()">
+              {{ c.replace }}
+            </button>
+          </div>
         </div>
-        <div class="qp-heading-text">
-          <div class="qp-title-row">
+      </ng-container>
+
+      <ng-template #expandedFlow>
+        <div class="qp-header">
+          <div class="qp-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+          </div>
+          <div class="qp-heading-text">
             <h2>{{ c.title }}</h2>
-            <span class="qp-badge">{{ c.badge }}</span>
+            <p>{{ c.intro }}</p>
           </div>
-          <p>{{ c.intro }}</p>
         </div>
-      </div>
 
-      <!-- Step 1: Upload / Dropzone -->
-      <label
-        *ngIf="!file"
-        class="qp-upload-target"
-        [class.qp-upload-target--drag]="dragOver"
-        (dragover)="onDragOver($event)"
-        (dragleave)="onDragLeave()"
-        (drop)="onDrop($event)"
-      >
-        <input
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          (change)="choose($event)"
-          [disabled]="busy || optimizing"
-        />
-        <span class="qp-upload-cta">{{ c.choose }}</span>
-        <small>JPG · PNG · WebP · Max 8 MB</small>
-      </label>
-
-      <!-- Step 1B: Uploaded Flyer & Deterministic Publish-Ready Preview -->
-      <div *ngIf="file" class="qp-media-card">
-        <div class="qp-media-topbar">
-          <div class="qp-media-meta">
-            <strong class="qp-filename">{{ file.name }}</strong>
-            <span class="qp-dim-pill" *ngIf="bundle">
-              {{ orientationLabel }} {{ bundle.originalWidth }}×{{ bundle.originalHeight }}
-              → {{ activeVariantDims }} ({{ activeVariantKb }} KB)
-            </span>
-            <span class="qp-preserved-pill">{{ c.originalPreserved }}</span>
-          </div>
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm qp-replace-btn"
+        <!-- Step 1: Upload / Dropzone -->
+        <label
+          *ngIf="!file"
+          class="qp-upload-target"
+          [class.qp-upload-target--drag]="dragOver"
+          (dragover)="onDragOver($event)"
+          (dragleave)="onDragLeave()"
+          (drop)="onDrop($event)"
+        >
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            (change)="choose($event)"
             [disabled]="busy || optimizing"
-            (click)="clearFlyer()"
-          >
-            {{ c.replace }}
-          </button>
-        </div>
+          />
+          <span class="qp-upload-cta">{{ c.choose }}</span>
+          <small>{{ c.chooseHint }}</small>
+        </label>
 
-        <p *ngIf="optimizing" class="qp-status-note">{{ c.optimizing }}</p>
-
-        <!-- Publish-Ready Preview (1:1 Feed Card + Event Detail) & Mode Switcher -->
-        <div *ngIf="!optimizing" class="qp-preview-block">
-          <div class="qp-preview-toolbar">
-            <span class="qp-preview-heading">{{ c.previewHeading }}</span>
-            <div class="qp-segment" role="tablist" aria-label="Preview placement">
-              <button
-                type="button"
-                role="tab"
-                class="qp-seg-btn"
-                [class.active]="previewSlot === 'card'"
-                [attr.aria-selected]="previewSlot === 'card'"
-                (click)="previewSlot = 'card'"
+        <!-- Step 2: Auto-Cropped & Formatted Publish-Ready Preview -->
+        <div *ngIf="file" class="qp-media-card">
+          <div class="qp-media-topbar">
+            <div class="qp-media-badges">
+              <span
+                *ngIf="bundle?.screenshotCrop?.cropped"
+                class="qp-status-pill"
+                [class.qp-status-pill--warn]="bundle?.screenshotCrop?.confidence === 'medium'"
               >
-                {{ c.previewCard }}
+                {{ bundle?.screenshotCrop?.confidence === 'medium' ? c.suggestedCropBadge : c.croppedBadge }}
+              </span>
+              <button
+                *ngIf="canToggleScreenshotCrop"
+                type="button"
+                class="qp-link-btn"
+                [disabled]="busy || optimizing"
+                (click)="toggleAutoCrop()"
+              >
+                {{ autoCropEnabled ? c.useFullScreenshot : c.useAutoCrop }}
+              </button>
+            </div>
+            <div class="qp-topbar-right">
+              <button
+                *ngIf="applied"
+                type="button"
+                class="btn btn-secondary btn-sm"
+                (click)="showImageTools = false"
+              >
+                {{ c.hideImage }}
               </button>
               <button
                 type="button"
-                role="tab"
-                class="qp-seg-btn"
-                [class.active]="previewSlot === 'detail'"
-                [attr.aria-selected]="previewSlot === 'detail'"
-                (click)="previewSlot = 'detail'"
+                class="btn btn-ghost btn-sm qp-replace-btn"
+                [disabled]="busy || optimizing"
+                (click)="clearFlyer()"
               >
-                {{ c.previewDetail }}
+                {{ c.replace }}
               </button>
             </div>
           </div>
 
-          <div class="qp-preview-stage">
-            <div *ngIf="previewSlot === 'card'" class="qp-card-mock">
-              <div class="qp-card-mock-media">
-                <app-fit-image [src]="activePreviewUrl" [alt]="file.name" class="qp-fit-img"></app-fit-image>
-              </div>
-              <div class="qp-card-mock-body">
-                <span class="qp-card-mock-title">{{ details?.name || file.name }}</span>
-                <span class="qp-card-mock-sub">{{ providerName || 'VAMO' }}</span>
-              </div>
-            </div>
-
-            <div *ngIf="previewSlot === 'detail'" class="qp-detail-mock">
-              <img [src]="detailPreviewUrl" [alt]="file.name" class="qp-detail-img" />
-            </div>
-          </div>
-
-          <div class="qp-format-actions">
-            <button
-              type="button"
-              class="qp-mode-chip"
-              [class.active]="imageMode === 'auto_fit_square'"
-              [disabled]="!bundle"
-              (click)="setImageMode('auto_fit_square')"
-            >
-              {{ c.modeAutoSquare }}
-            </button>
-            <button
-              type="button"
-              class="qp-mode-chip"
-              [class.active]="imageMode === 'full_optimized'"
-              [disabled]="!bundle"
-              (click)="setImageMode('full_optimized')"
-            >
-              {{ c.modeFull }}
-            </button>
-            <button
-              type="button"
-              class="qp-mode-chip qp-mode-chip--crop"
-              [class.active]="imageMode === 'manual_crop'"
-              (click)="openCropModal()"
-            >
-              {{ imageMode === 'manual_crop' ? c.modeManual : c.adjustCrop }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Consent & Analyze Trigger -->
-      <label *ngIf="file && !details" class="qp-confirmation">
-        <input type="checkbox" [(ngModel)]="consent" [disabled]="busy || optimizing" />
-        <span>{{ c.consent }}</span>
-      </label>
-
-      <button
-        *ngIf="file && !details"
-        type="button"
-        class="btn btn-primary qp-action-btn"
-        [disabled]="busy || optimizing || !consent"
-        (click)="analyze()"
-      >
-        <span *ngIf="busy" class="spinner-inline" aria-hidden="true"></span>
-        <span>{{ busy ? c.busy : c.analyze }}</span>
-      </button>
-
-      <!-- Quota / Subscription Advisory Banner -->
-      <div *ngIf="quotaWarning" class="qp-notice qp-notice--warn" role="status">
-        {{ quotaWarning === 'subscription' ? c.quotaNoticeSub : c.quotaNoticeLimit }}
-      </div>
-
-      <!-- Error Alert -->
-      <div *ngIf="error" class="qp-notice qp-notice--error" role="alert">{{ error }}</div>
-
-      <!-- Step 2: Review Extracted Fields -->
-      <div *ngIf="details as d" class="qp-review-section">
-        <ng-container *ngIf="d.isEvent; else notEvent">
-          <div class="qp-review-header">
-            <h3>{{ c.review }}</h3>
-            <span *ngIf="meta" class="qp-meta-chip">
-              {{ meta.model }} · {{ (meta.processingMs / 1000) | number:'1.1-1' }}s<ng-container *ngIf="meta.estimatedCostUsd !== null"> · ~\${{ meta.estimatedCostUsd | number:'1.4-4' }}</ng-container>
-            </span>
-          </div>
-
-          <div *ngIf="hasUncertainOrMissing" class="qp-notice qp-notice--warn" role="status">
-            <strong>{{ c.uncertainBanner }}</strong>
-            <span *ngIf="d.notes" class="qp-notes-detail">{{ d.notes }}</span>
-          </div>
-
-          <div class="qp-review-grid" (input)="confirmed = false" (change)="confirmed = false">
-            <label class="qp-field qp-field--wide" [class.qp-field--missing]="isMissing('name')" [class.qp-field--uncertain]="isUncertain('name')">
-              <span class="qp-label-row">
-                <span>{{ c.name }}</span>
-                <span *ngIf="isMissing('name')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-                <span *ngIf="!isMissing('name') && isUncertain('name')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <input class="form-control" [(ngModel)]="d.name" maxlength="100" required />
-            </label>
-
-            <label class="qp-field" [class.qp-field--missing]="isMissing('category')" [class.qp-field--uncertain]="isUncertain('category')">
-              <span class="qp-label-row">
-                <span>{{ c.category }}</span>
-                <span *ngIf="isMissing('category')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-                <span *ngIf="!isMissing('category') && isUncertain('category')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <select class="form-control" [(ngModel)]="d.category">
-                <option [ngValue]="null">{{ c.select }}</option>
-                <option *ngFor="let cat of categories" [value]="cat.value">
-                  {{ categoryLabel(cat.value, cat.label) }}
-                </option>
-              </select>
-            </label>
-
-            <label class="qp-field" [class.qp-field--missing]="isMissing('startDate')" [class.qp-field--uncertain]="isUncertain('startDate')">
-              <span class="qp-label-row">
-                <span>{{ c.date }}</span>
-                <span *ngIf="isMissing('startDate')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-                <span *ngIf="!isMissing('startDate') && isUncertain('startDate')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <input class="form-control" type="date" [min]="today" [(ngModel)]="d.startDate" />
-            </label>
-
-            <label class="qp-field" [class.qp-field--missing]="isMissing('startTime')" [class.qp-field--uncertain]="isUncertain('startTime')">
-              <span class="qp-label-row">
-                <span>{{ c.start }}</span>
-                <span *ngIf="isMissing('startTime')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-                <span *ngIf="!isMissing('startTime') && isUncertain('startTime')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <input class="form-control" type="time" [(ngModel)]="d.startTime" />
-            </label>
-
-            <label class="qp-field" [class.qp-field--uncertain]="isUncertain('endTime')">
-              <span class="qp-label-row">
-                <span>{{ c.end }}</span>
-                <span *ngIf="isUncertain('endTime')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <input class="form-control" type="time" [(ngModel)]="d.endTime" />
-            </label>
-
-            <label class="qp-field qp-field--wide" [class.qp-field--missing]="isMissing('description')" [class.qp-field--uncertain]="isUncertain('description')">
-              <span class="qp-label-row">
-                <span>{{ c.description }}</span>
-                <span *ngIf="isMissing('description')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-                <span *ngIf="!isMissing('description') && isUncertain('description')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <textarea class="form-control" rows="3" [(ngModel)]="d.description" maxlength="2000"></textarea>
-            </label>
-
-            <label class="qp-field" [class.qp-field--missing]="isMissing('priceType')" [class.qp-field--uncertain]="isUncertain('priceType')">
-              <span class="qp-label-row">
-                <span>{{ c.priceType }}</span>
-                <span *ngIf="isMissing('priceType')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-                <span *ngIf="!isMissing('priceType') && isUncertain('priceType')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <select class="form-control" [(ngModel)]="d.priceType">
-                <option [ngValue]="null">{{ c.select }}</option>
-                <option value="free">{{ c.free }}</option>
-                <option value="paid">{{ c.paid }}</option>
-                <option value="contact">{{ c.contact }}</option>
-              </select>
-            </label>
-
-            <label *ngIf="d.priceType === 'paid'" class="qp-field" [class.qp-field--missing]="isMissing('price')" [class.qp-field--uncertain]="isUncertain('price')">
-              <span class="qp-label-row">
-                <span>{{ c.price }}</span>
-                <span *ngIf="isMissing('price')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-              </span>
-              <input class="form-control" type="number" min="0.01" step="0.01" [(ngModel)]="d.price" />
-            </label>
-
-            <label *ngIf="d.priceType === 'paid'" class="qp-field" [class.qp-field--missing]="isMissing('currency')" [class.qp-field--uncertain]="isUncertain('currency')">
-              <span class="qp-label-row">
-                <span>{{ c.currency }}</span>
-                <span *ngIf="isMissing('currency')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-              </span>
-              <select class="form-control" [(ngModel)]="d.currency">
-                <option [ngValue]="null">{{ c.select }}</option>
-                <option value="DOP">DOP</option>
-                <option value="USD">USD</option>
-              </select>
-            </label>
-
-            <label *ngIf="d.priceType === 'paid'" class="qp-field" [class.qp-field--missing]="isMissing('priceUnit')" [class.qp-field--uncertain]="isUncertain('priceUnit')">
-              <span class="qp-label-row">
-                <span>{{ c.priceUnit }}</span>
-                <span *ngIf="isMissing('priceUnit')" class="qp-tag qp-tag--req">{{ c.requiredTag }}</span>
-              </span>
-              <select class="form-control" [(ngModel)]="d.priceUnit">
-                <option [ngValue]="null">{{ c.select }}</option>
-                <option *ngFor="let unit of priceUnits" [value]="unit">{{ c[unit] }}</option>
-              </select>
-            </label>
-
-            <label class="qp-field qp-field--wide" [class.qp-field--uncertain]="isUncertain('venueText')">
-              <span class="qp-label-row">
-                <span>{{ c.venue }}</span>
-                <span *ngIf="isUncertain('venueText')" class="qp-tag qp-tag--warn">{{ c.uncertainTag }}</span>
-              </span>
-              <input
-                class="form-control"
-                [(ngModel)]="d.venueText"
-                [placeholder]="c.venuePlaceholder"
-                maxlength="200"
-              />
-            </label>
-          </div>
-
-          <label *ngIf="d.venueText" class="qp-confirmation qp-confirmation--compact">
-            <input type="checkbox" [(ngModel)]="useVenueAsAddress" />
-            <span>{{ c.useVenueAsAddress }}</span>
-          </label>
-
-          <p class="qp-venue-note">
-            <strong>{{ c.providerContext }}:</strong> {{ providerName }} — {{ c.reviewVenue }}
+          <p *ngIf="optimizing" class="qp-status-note">
+            <span class="spinner-inline" aria-hidden="true"></span>
+            <span>{{ c.optimizing }}</span>
           </p>
 
-          <div *ngIf="missing.length" class="qp-notice qp-notice--error" role="status">
-            {{ c.missing }} ({{ missingLabels }})
+          <div *ngIf="!optimizing" class="qp-preview-block">
+            <div class="qp-preview-toolbar">
+              <span class="qp-preview-heading">{{ c.previewHeading }}</span>
+              <div class="qp-segment" role="tablist" aria-label="Preview placement">
+                <button
+                  type="button"
+                  role="tab"
+                  class="qp-seg-btn"
+                  [class.active]="previewSlot === 'card'"
+                  [attr.aria-selected]="previewSlot === 'card'"
+                  (click)="previewSlot = 'card'"
+                >
+                  {{ c.previewCard }}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="qp-seg-btn"
+                  [class.active]="previewSlot === 'detail'"
+                  [attr.aria-selected]="previewSlot === 'detail'"
+                  (click)="previewSlot = 'detail'"
+                >
+                  {{ c.previewDetail }}
+                </button>
+              </div>
+            </div>
+
+            <div class="qp-preview-stage">
+              <div *ngIf="previewSlot === 'card'" class="qp-card-mock">
+                <div class="qp-card-mock-media">
+                  <app-fit-image [src]="activePreviewUrl" alt="Event preview" class="qp-fit-img"></app-fit-image>
+                </div>
+                <div class="qp-card-mock-body">
+                  <span class="qp-card-mock-title">{{ extractedTitle || providerName || 'VAMO' }}</span>
+                  <span class="qp-card-mock-sub">{{ providerName || 'VAMO' }}</span>
+                </div>
+              </div>
+
+              <div *ngIf="previewSlot === 'detail'" class="qp-detail-mock">
+                <img [src]="detailPreviewUrl" alt="Event detail preview" class="qp-detail-img" />
+              </div>
+            </div>
+
+            <div class="qp-format-actions">
+              <button
+                type="button"
+                class="qp-mode-chip"
+                [class.active]="imageMode === 'auto_fit_square'"
+                [disabled]="!bundle"
+                (click)="setImageMode('auto_fit_square')"
+              >
+                {{ c.modeAutoSquare }}
+              </button>
+              <button
+                type="button"
+                class="qp-mode-chip"
+                [class.active]="imageMode === 'full_optimized'"
+                [disabled]="!bundle"
+                (click)="setImageMode('full_optimized')"
+              >
+                {{ c.modeFull }}
+              </button>
+              <button
+                type="button"
+                class="qp-mode-chip qp-mode-chip--crop"
+                [class.active]="imageMode === 'manual_crop'"
+                (click)="openCropModal()"
+              >
+                {{ imageMode === 'manual_crop' ? c.modeManual : c.adjustCrop }}
+              </button>
+            </div>
           </div>
+        </div>
 
-          <label class="qp-confirmation">
-            <input type="checkbox" [(ngModel)]="confirmed" />
-            <span>{{ c.confirm }}</span>
-          </label>
+        <!-- Step 3: Consent & One-Tap Direct Form Population -->
+        <label *ngIf="file && !applied" class="qp-confirmation">
+          <input type="checkbox" [(ngModel)]="consent" [disabled]="busy || optimizing" />
+          <span>{{ c.consent }}</span>
+        </label>
 
-          <button
-            type="button"
-            class="btn btn-primary qp-action-btn"
-            [disabled]="busy || !confirmed || missing.length > 0"
-            (click)="apply()"
-          >
-            {{ c.use }}
-          </button>
-        </ng-container>
+        <button
+          *ngIf="file && !applied"
+          type="button"
+          class="btn btn-primary qp-action-btn"
+          [disabled]="busy || optimizing || !consent"
+          (click)="analyze()"
+        >
+          <span *ngIf="busy" class="spinner-inline" aria-hidden="true"></span>
+          <span>{{ busy ? c.busy : c.analyze }}</span>
+        </button>
 
-        <ng-template #notEvent>
-          <div class="qp-notice qp-notice--error" role="status">
-            {{ c.notEvent }}
-            <span *ngIf="d.notes" class="qp-notes-detail">{{ d.notes }}</span>
-          </div>
-        </ng-template>
-      </div>
+        <!-- Advisory Quota / Subscription Notice -->
+        <div *ngIf="quotaWarning" class="qp-notice qp-notice--warn" role="status">
+          {{ quotaWarning === 'subscription' ? c.quotaNoticeSub : c.quotaNoticeLimit }}
+        </div>
 
-      <small class="qp-footer-hint">{{ c.manual }}</small>
+        <!-- Error / Not-an-event Alert -->
+        <div *ngIf="error" class="qp-notice qp-notice--error" role="alert">{{ error }}</div>
+
+        <small *ngIf="!applied" class="qp-footer-hint">{{ c.manual }}</small>
+      </ng-template>
     </section>
 
-    <!-- Reused VAMO Image Editor Modal for Optional Manual Crop Adjustments (always uses preserved original) -->
+    <!-- Reused VAMO Image Editor Modal for Manual Crop Adjustments (preserves untouched original) -->
     <app-image-editor
-      *ngIf="showCropModal && file"
-      [file]="file"
-      [initialMode]="imageMode === 'manual_crop' ? 'crop' : 'crop'"
+      *ngIf="showCropModal && cropModalSourceFile"
+      [file]="cropModalSourceFile"
+      [initialMode]="'crop'"
       (applied)="onCropApplied($event)"
       (cancelled)="showCropModal = false"
     ></app-image-editor>
@@ -635,17 +432,57 @@ export function normalizeDuplicateTitle(value: string): string {
   styles: [`
     :host {
       display: block;
-      margin-bottom: 20px;
+      margin-bottom: 18px;
     }
 
     .qp-panel {
-      padding: 20px;
+      padding: 18px;
       display: grid;
-      gap: 14px;
+      gap: 12px;
       background: var(--vamo-surface, #ffffff);
       border: 1px solid var(--vamo-border, #e2e8f0);
       border-radius: var(--vamo-radius-lg, 22px);
       box-shadow: var(--vamo-shadow-sm, 0 4px 12px rgba(15, 23, 42, 0.05));
+    }
+
+    .qp-applied-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .qp-applied-thumb {
+      width: 48px;
+      height: 48px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid var(--vamo-border, #e2e8f0);
+      flex-shrink: 0;
+    }
+
+    .qp-applied-copy {
+      display: grid;
+      gap: 2px;
+      flex: 1;
+      min-width: 160px;
+    }
+
+    .qp-applied-copy strong {
+      font-size: 0.92rem;
+      color: var(--vamo-text, #0f172a);
+    }
+
+    .qp-applied-copy span {
+      font-size: 0.82rem;
+      color: var(--vamo-text-muted, #475569);
+    }
+
+    .qp-applied-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
     }
 
     .qp-header {
@@ -657,8 +494,8 @@ export function normalizeDuplicateTitle(value: string): string {
     .qp-icon {
       display: grid;
       place-items: center;
-      width: 44px;
-      height: 44px;
+      width: 40px;
+      height: 40px;
       flex-shrink: 0;
       border-radius: 12px;
       background: linear-gradient(135deg, var(--vamo-pink, #F93CAD), var(--vamo-purple, #8070C0));
@@ -670,36 +507,17 @@ export function normalizeDuplicateTitle(value: string): string {
       flex: 1;
     }
 
-    .qp-title-row {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 4px;
-    }
-
-    .qp-title-row h2 {
-      margin: 0;
-      font-size: 1.15rem;
+    .qp-heading-text h2 {
+      margin: 0 0 3px;
+      font-size: 1.1rem;
       color: var(--vamo-text, #0f172a);
-    }
-
-    .qp-badge {
-      font-size: 0.72rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      padding: 2px 9px;
-      border-radius: 999px;
-      background: var(--vamo-purple-light, rgba(128, 112, 192, 0.14));
-      color: var(--vamo-purple, #8070C0);
     }
 
     .qp-heading-text p {
       margin: 0;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       color: var(--vamo-text-muted, #475569);
-      line-height: 1.45;
+      line-height: 1.42;
     }
 
     .qp-upload-target {
@@ -707,9 +525,9 @@ export function normalizeDuplicateTitle(value: string): string {
       display: grid;
       place-items: center;
       text-align: center;
-      gap: 6px;
-      min-height: 108px;
-      padding: 20px 16px;
+      gap: 5px;
+      min-height: 98px;
+      padding: 18px 14px;
       border: 2px dashed var(--vamo-pink-border, rgba(249, 60, 173, 0.45));
       border-radius: var(--vamo-radius-md, 14px);
       background: var(--vamo-surface-subtle, #f8fafc);
@@ -741,14 +559,14 @@ export function normalizeDuplicateTitle(value: string): string {
 
     .qp-upload-target small,
     .qp-footer-hint {
-      font-size: 0.82rem;
+      font-size: 0.8rem;
       color: var(--vamo-text-muted, #475569);
     }
 
     .qp-media-card {
       display: grid;
-      gap: 12px;
-      padding: 14px;
+      gap: 10px;
+      padding: 12px;
       border-radius: var(--vamo-radius-md, 14px);
       background: var(--vamo-surface-subtle, #f8fafc);
       border: 1px solid var(--vamo-border, #e2e8f0);
@@ -756,59 +574,63 @@ export function normalizeDuplicateTitle(value: string): string {
 
     .qp-media-topbar {
       display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    .qp-media-meta {
-      display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
-      min-width: 0;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
-    .qp-filename {
-      font-size: 0.86rem;
-      color: var(--vamo-text, #0f172a);
-      overflow-wrap: anywhere;
+    .qp-media-badges,
+    .qp-topbar-right {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
     }
 
-    .qp-dim-pill,
-    .qp-preserved-pill {
-      font-size: 0.74rem;
+    .qp-status-pill {
+      font-size: 0.75rem;
       font-weight: 600;
-      padding: 2px 8px;
+      padding: 3px 9px;
       border-radius: 999px;
-    }
-
-    .qp-dim-pill {
-      background: rgba(10, 178, 220, 0.12);
-      color: #0369a1;
-    }
-
-    .qp-preserved-pill {
       background: rgba(16, 185, 129, 0.12);
       color: #047857;
     }
 
+    .qp-status-pill--warn {
+      background: rgba(245, 158, 11, 0.16);
+      color: #92400e;
+    }
+
+    .qp-link-btn {
+      background: none;
+      border: none;
+      padding: 2px 4px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--vamo-purple, #8070C0);
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
     .qp-replace-btn {
-      min-height: 36px;
-      padding: 4px 12px;
-      font-size: 0.82rem;
+      min-height: 34px;
+      padding: 4px 10px;
+      font-size: 0.8rem;
     }
 
     .qp-status-note {
       margin: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
       font-size: 0.86rem;
       color: var(--vamo-text-muted, #475569);
     }
 
     .qp-preview-block {
       display: grid;
-      gap: 12px;
+      gap: 10px;
     }
 
     .qp-preview-toolbar {
@@ -820,7 +642,7 @@ export function normalizeDuplicateTitle(value: string): string {
     }
 
     .qp-preview-heading {
-      font-size: 0.78rem;
+      font-size: 0.76rem;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -841,8 +663,8 @@ export function normalizeDuplicateTitle(value: string): string {
       color: var(--vamo-text-muted, #475569);
       font-size: 0.78rem;
       font-weight: 600;
-      padding: 6px 12px;
-      min-height: 32px;
+      padding: 5px 12px;
+      min-height: 30px;
       border-radius: 999px;
       cursor: pointer;
     }
@@ -886,7 +708,7 @@ export function normalizeDuplicateTitle(value: string): string {
     }
 
     .qp-card-mock-body {
-      padding: 10px 12px;
+      padding: 9px 11px;
       display: grid;
       gap: 2px;
     }
@@ -902,7 +724,7 @@ export function normalizeDuplicateTitle(value: string): string {
 
     .qp-card-mock-sub {
       font-size: 0.72rem;
-      color: rgba(255, 255, 255, 0.7);
+      color: rgba(255, 255, 255, 0.72);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -911,7 +733,7 @@ export function normalizeDuplicateTitle(value: string): string {
     .qp-detail-mock {
       width: 100%;
       max-width: 280px;
-      max-height: 300px;
+      max-height: 290px;
       display: flex;
       justify-content: center;
       align-items: center;
@@ -922,7 +744,7 @@ export function normalizeDuplicateTitle(value: string): string {
     .qp-detail-img {
       display: block;
       max-width: 100%;
-      max-height: 300px;
+      max-height: 290px;
       width: auto;
       height: auto;
       object-fit: contain;
@@ -937,8 +759,8 @@ export function normalizeDuplicateTitle(value: string): string {
 
     .qp-mode-chip {
       flex: 1 1 auto;
-      min-height: 40px;
-      padding: 8px 12px;
+      min-height: 38px;
+      padding: 7px 12px;
       border-radius: 999px;
       border: 1px solid var(--vamo-border, #e2e8f0);
       background: #ffffff;
@@ -964,14 +786,10 @@ export function normalizeDuplicateTitle(value: string): string {
       display: flex;
       align-items: flex-start;
       gap: 10px;
-      line-height: 1.45;
-      font-size: 0.88rem;
+      line-height: 1.42;
+      font-size: 0.86rem;
       color: var(--vamo-text, #0f172a);
       cursor: pointer;
-    }
-
-    .qp-confirmation--compact {
-      margin-top: 4px;
     }
 
     .qp-confirmation input {
@@ -989,12 +807,10 @@ export function normalizeDuplicateTitle(value: string): string {
     }
 
     .qp-notice {
-      padding: 12px 14px;
+      padding: 11px 13px;
       border-radius: 10px;
-      font-size: 0.88rem;
+      font-size: 0.86rem;
       line-height: 1.45;
-      display: grid;
-      gap: 4px;
     }
 
     .qp-notice--error {
@@ -1009,119 +825,9 @@ export function normalizeDuplicateTitle(value: string): string {
       color: #92400e;
     }
 
-    .qp-notes-detail {
-      font-size: 0.83rem;
-      font-weight: 400;
-    }
-
-    .qp-review-section {
-      display: grid;
-      gap: 12px;
-      padding-top: 4px;
-      border-top: 1px solid var(--vamo-border, #e2e8f0);
-    }
-
-    .qp-review-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .qp-review-header h3 {
-      margin: 0;
-      font-size: 1.02rem;
-      color: var(--vamo-text, #0f172a);
-    }
-
-    .qp-meta-chip {
-      font-size: 0.74rem;
-      font-weight: 600;
-      color: var(--vamo-text-muted, #475569);
-      background: var(--vamo-surface-subtle, #f1f5f9);
-      padding: 3px 9px;
-      border-radius: 999px;
-    }
-
-    .qp-review-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-    }
-
-    .qp-field {
-      display: grid;
-      gap: 6px;
-      min-width: 0;
-      font-size: 0.85rem;
-      font-weight: 600;
-      color: var(--vamo-text, #0f172a);
-    }
-
-    .qp-field--wide {
-      grid-column: 1 / -1;
-    }
-
-    .qp-label-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-    }
-
-    .qp-tag {
-      font-size: 0.7rem;
-      font-weight: 700;
-      padding: 1px 7px;
-      border-radius: 999px;
-      white-space: nowrap;
-    }
-
-    .qp-tag--req {
-      background: rgba(239, 68, 68, 0.12);
-      color: #b91c1c;
-    }
-
-    .qp-tag--warn {
-      background: rgba(245, 158, 11, 0.16);
-      color: #92400e;
-    }
-
-    .qp-review-grid .form-control {
-      width: 100%;
-      box-sizing: border-box;
-      min-height: 44px;
-    }
-
-    .qp-field--missing .form-control {
-      border-color: #ef4444;
-      background: rgba(239, 68, 68, 0.03);
-    }
-
-    .qp-field--uncertain .form-control {
-      border-color: #f59e0b;
-      background: rgba(245, 158, 11, 0.04);
-    }
-
-    .qp-venue-note {
-      margin: 0;
-      font-size: 0.84rem;
-      color: var(--vamo-text-muted, #475569);
-      line-height: 1.45;
-    }
-
     @media (max-width: 640px) {
       .qp-panel {
-        padding: 15px;
-      }
-
-      .qp-review-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .qp-review-grid .form-control {
-        font-size: 16px;
+        padding: 14px;
       }
 
       .qp-format-actions {
@@ -1139,6 +845,7 @@ export class QuickPostComponent implements OnDestroy {
   @Input() today = '';
   @Input() providerName = '';
   @Output() selected = new EventEmitter<QuickPostSelection>();
+  @Output() imageChanged = new EventEmitter<QuickPostImageUpdate>();
 
   private readonly auth = inject(AuthService);
   private readonly business = inject(BusinessService);
@@ -1146,16 +853,18 @@ export class QuickPostComponent implements OnDestroy {
   private readonly i18n = inject(I18nService);
   private readonly cdr = inject(ChangeDetectorRef);
 
-  readonly categories = EVENT_CATEGORIES;
-  readonly priceUnits = PRICE_UNITS;
-
   /** Untouched original uploaded file. */
   file: File | null = null;
   bundle: OptimizedFlyerBundle | null = null;
   manualCropFile: File | null = null;
   imageMode: QuickPostImageMode = 'auto_fit_square';
   previewSlot: 'card' | 'detail' = 'card';
+  autoCropEnabled = true;
+  detectedScreenshot = false;
   showCropModal = false;
+  applied = false;
+  showImageTools = false;
+  extractedTitle = '';
 
   preview = '';
   squarePreviewUrl = '';
@@ -1164,9 +873,7 @@ export class QuickPostComponent implements OnDestroy {
 
   details: FlyerDetails | null = null;
   meta: FlyerAnalysisMeta | null = null;
-  useVenueAsAddress = false;
   consent = false;
-  confirmed = false;
   busy = false;
   optimizing = false;
   dragOver = false;
@@ -1180,34 +887,15 @@ export class QuickPostComponent implements OnDestroy {
     return COPY[this.i18n.lang()];
   }
 
-  get missing(): string[] {
-    return this.details ? missingFlyerFields(this.details, this.today) : [];
+  get canToggleScreenshotCrop(): boolean {
+    return this.detectedScreenshot;
   }
 
-  get hasUncertainOrMissing(): boolean {
-    if (!this.details) return false;
-    return this.missing.length > 0 || (this.details.uncertainFields?.length ?? 0) > 0 || !!this.details.notes;
-  }
-
-  get missingLabels(): string {
-    return this.missing
-      .map((key) =>
-        key === 'startDate'
-          ? this.c.date
-          : key === 'startTime'
-            ? this.c.start
-            : key === 'priceType'
-              ? this.c.priceType
-              : (this.c[key as keyof typeof this.c] as string) || key,
-      )
-      .join(', ');
-  }
-
-  get orientationLabel(): string {
-    const o = this.bundle?.orientation;
-    if (o === 'portrait') return this.c.orientationPortrait;
-    if (o === 'landscape') return this.c.orientationLandscape;
-    return this.c.orientationSquare;
+  get cropModalSourceFile(): File | null {
+    if (!this.file) return null;
+    return this.autoCropEnabled && this.bundle?.screenshotCrop.cropped
+      ? this.bundle.isolatedFile
+      : this.file;
   }
 
   get activeOutputFile(): File | null {
@@ -1228,35 +916,6 @@ export class QuickPostComponent implements OnDestroy {
   get detailPreviewUrl(): string {
     if (this.imageMode === 'manual_crop' && this.manualCropUrl) return this.manualCropUrl;
     return this.detailVariantUrl || this.preview;
-  }
-
-  get activeVariantDims(): string {
-    if (!this.bundle) return '';
-    if (this.imageMode === 'manual_crop') return '1:1';
-    const v =
-      this.imageMode === 'auto_fit_square'
-        ? this.bundle.variants.squareCard
-        : this.bundle.variants.detailHero;
-    return v.width && v.height ? `${v.width}×${v.height}` : `${this.bundle.originalWidth}×${this.bundle.originalHeight}`;
-  }
-
-  get activeVariantKb(): number {
-    const f = this.activeOutputFile;
-    return f ? Math.max(1, Math.round(f.size / 1024)) : 0;
-  }
-
-  isMissing(field: FlyerFieldKey): boolean {
-    return this.missing.includes(field);
-  }
-
-  isUncertain(field: FlyerFieldKey): boolean {
-    return this.details?.uncertainFields?.includes(field) ?? false;
-  }
-
-  categoryLabel(value: string, fallback: string): string {
-    const k = 'CATEGORIES.' + value.toUpperCase();
-    const s = this.i18n.t(k);
-    return s === k ? fallback : s;
   }
 
   onDragOver(event: DragEvent): void {
@@ -1309,29 +968,8 @@ export class QuickPostComponent implements OnDestroy {
       }
       this.file = file;
       this.preview = URL.createObjectURL(file);
-      this.optimizing = true;
-      this.cdr.markForCheck();
-
-      // Run deterministic image optimization (zero AI / zero paid calls)
-      try {
-        const optimized = await optimizeFlyerImage(file);
-        if (version !== this.version) return;
-        this.bundle = optimized;
-        this.imageMode = optimized.recommendedMode;
-        this.squarePreviewUrl = URL.createObjectURL(optimized.variants.squareCard.file);
-        this.detailVariantUrl = URL.createObjectURL(optimized.variants.detailHero.file);
-      } catch {
-        // Keep untouched original file if browser canvas decoding fails
-        if (version !== this.version) return;
-        this.bundle = null;
-        this.imageMode = 'full_optimized';
-      } finally {
-        if (version === this.version) {
-          this.optimizing = false;
-        }
-      }
-
-      // Non-blocking read-only quota/subscription advisory check
+      this.autoCropEnabled = true;
+      await this.runOptimization(file, version, true);
       void this.checkAdvisoryQuota(version);
     } catch {
       if (version === this.version) this.setError('invalid');
@@ -1340,8 +978,48 @@ export class QuickPostComponent implements OnDestroy {
     }
   }
 
+  async toggleAutoCrop(): Promise<void> {
+    if (!this.file || this.busy || this.optimizing) return;
+    this.autoCropEnabled = !this.autoCropEnabled;
+    const version = this.version;
+    await this.runOptimization(this.file, version, this.autoCropEnabled);
+    if (this.applied) {
+      this.emitImageUpdate();
+    }
+  }
+
+  private async runOptimization(file: File, version: number, autoCrop: boolean): Promise<void> {
+    this.optimizing = true;
+    this.cdr.markForCheck();
+    try {
+      const optimized = await optimizeFlyerImage(file, { autoCrop });
+      if (version !== this.version) return;
+      this.revokeUrl(this.squarePreviewUrl);
+      this.revokeUrl(this.detailVariantUrl);
+      this.bundle = optimized;
+      if (autoCrop && optimized.screenshotCrop.cropped) {
+        this.detectedScreenshot = true;
+      }
+      this.imageMode = optimized.recommendedMode;
+      this.squarePreviewUrl = URL.createObjectURL(optimized.variants.squareCard.file);
+      this.detailVariantUrl = URL.createObjectURL(optimized.variants.detailHero.file);
+    } catch {
+      if (version !== this.version) return;
+      this.bundle = null;
+      this.imageMode = 'full_optimized';
+    } finally {
+      if (version === this.version) {
+        this.optimizing = false;
+        this.cdr.markForCheck();
+      }
+    }
+  }
+
   setImageMode(mode: 'auto_fit_square' | 'full_optimized'): void {
     this.imageMode = mode;
+    if (this.applied) {
+      this.emitImageUpdate();
+    }
     this.cdr.markForCheck();
   }
 
@@ -1355,6 +1033,7 @@ export class QuickPostComponent implements OnDestroy {
     this.showCropModal = false;
     if (result.mode === 'full') {
       this.imageMode = 'full_optimized';
+      if (this.applied) this.emitImageUpdate();
       this.cdr.markForCheck();
       return;
     }
@@ -1362,6 +1041,7 @@ export class QuickPostComponent implements OnDestroy {
     this.manualCropFile = result.file;
     this.manualCropUrl = URL.createObjectURL(result.file);
     this.imageMode = 'manual_crop';
+    if (this.applied) this.emitImageUpdate();
     this.cdr.markForCheck();
   }
 
@@ -1378,7 +1058,9 @@ export class QuickPostComponent implements OnDestroy {
   async analyze(): Promise<void> {
     if (!this.file || !this.consent || this.busy || this.optimizing) return;
     const version = this.version;
-    const uploadFile = this.bundle?.variants.detailHero.file ?? this.file;
+    const originalFile = this.file;
+    // Send isolated high-resolution flyer for accurate OCR (strips IG/FB UI chrome!)
+    const ocrUploadFile = this.bundle?.ocrFile ?? this.bundle?.variants.detailHero.file ?? originalFile;
     const controller = new AbortController();
     this.controller = controller;
     this.busy = true;
@@ -1398,14 +1080,14 @@ export class QuickPostComponent implements OnDestroy {
         if (version === this.version) this.setError('auth');
         return;
       }
-      // Read bytes into memory first so mobile Android content:// File handles never fail with ERR_UPLOAD_FILE_CHANGED
-      const payloadBytes = await uploadFile.arrayBuffer();
+      // Read bytes into memory first so mobile Android content:// File handles never fail
+      const payloadBytes = await ocrUploadFile.arrayBuffer();
       if (version !== this.version || controller.signal.aborted) return;
       const r = await fetch('/api/quick-post/analyze', {
         method: 'POST',
         headers: {
           Authorization: 'Bearer ' + token,
-          'Content-Type': uploadFile.type || 'image/jpeg',
+          'Content-Type': ocrUploadFile.type || 'image/jpeg',
           'X-VAMO-Language': this.i18n.lang(),
         },
         body: payloadBytes,
@@ -1413,7 +1095,7 @@ export class QuickPostComponent implements OnDestroy {
       });
       if (!r.ok) {
         if (version !== this.version) return;
-        const errBody = await r.json().catch(() => null) as { error?: string } | null;
+        const errBody = (await r.json().catch(() => null)) as { error?: string } | null;
         const errCode = errBody?.error;
         if (r.status === 401) this.setError('auth');
         else if (r.status === 403 && errCode !== 'invalid_origin') this.setError('pilot');
@@ -1421,15 +1103,36 @@ export class QuickPostComponent implements OnDestroy {
         else if (r.status === 415) this.setError('invalid');
         else if (r.status === 422) this.setError('unreadable');
         else if (r.status === 429) this.setError('rateLimited');
-        else this.error = `${this.c.errors.unavailable} (${errCode || r.status})`;
+        else this.setError('unavailable');
         return;
       }
       const body = await r.json();
-      if (version === this.version) {
-        this.details = normalizeFlyerDetails(body.details);
-        this.meta = body.meta ?? null;
-        this.useVenueAsAddress = Boolean(this.details.venueText);
+      if (version !== this.version) return;
+      const details = normalizeFlyerDetails(body.details);
+      this.details = details;
+      this.meta = body.meta ?? null;
+
+      if (!details.isEvent) {
+        this.error = this.c.notEvent;
+        return;
       }
+
+      // Check for potential duplicate (non-blocking warning passed directly to the editor)
+      const duplicateWarning = await this.findDuplicateWarning(details, version);
+      if (version !== this.version) return;
+
+      this.extractedTitle = details.name || '';
+      this.applied = true;
+      this.showImageTools = false;
+      this.selected.emit({
+        file: this.activeOutputFile || originalFile,
+        originalFile,
+        imageMode: this.imageMode,
+        details,
+        meta: this.meta,
+        duplicateWarning,
+        screenshotCropped: Boolean(this.bundle?.screenshotCrop?.cropped),
+      });
     } catch {
       if (version === this.version) this.setError('unavailable');
     } finally {
@@ -1441,31 +1144,22 @@ export class QuickPostComponent implements OnDestroy {
     }
   }
 
-  async apply(): Promise<void> {
-    if (!this.file || !this.details?.isEvent || !this.confirmed || this.missing.length || this.busy) return;
-    const version = this.version;
-    const originalFile = this.file;
-    const outputFile = this.activeOutputFile || originalFile;
-    const imageMode = this.imageMode;
-    const details = normalizeFlyerDetails(this.details);
-    const provider = this.auth.currentUser?.provider_link?.id;
-    if (!provider) return;
+  private emitImageUpdate(): void {
+    if (!this.file) return;
+    this.imageChanged.emit({
+      file: this.activeOutputFile || this.file,
+      originalFile: this.file,
+      imageMode: this.imageMode,
+    });
+  }
 
-    this.error = '';
-    this.busy = true;
-    this.cdr.markForCheck();
+  private async findDuplicateWarning(details: FlyerDetails, version: number): Promise<string | null> {
+    const provider = this.auth.currentUser?.provider_link?.id;
+    if (!provider || !details.name || !details.startDate) return null;
     try {
       const events = await this.business.getEventsForProvider(provider);
-      if (version !== this.version) return;
-      if (
-        !this.confirmed ||
-        this.missing.length ||
-        JSON.stringify(normalizeFlyerDetails(this.details)) !== JSON.stringify(details) ||
-        this.auth.currentUser?.provider_link?.id !== provider
-      ) {
-        return;
-      }
-      const targetName = normalizeDuplicateTitle(details.name!);
+      if (version !== this.version) return null;
+      const targetName = normalizeDuplicateTitle(details.name);
       const match = events.find(
         (event) =>
           event.status !== 'archived' &&
@@ -1473,25 +1167,12 @@ export class QuickPostComponent implements OnDestroy {
           String(event.startDate || '').slice(0, 10) === details.startDate,
       );
       if (match) {
-        this.error = `${this.c.errors.duplicate} ("${match.name}", ${details.startDate}).`;
-        return;
+        return `${this.c.errors.duplicate} ("${match.name}", ${details.startDate}).`;
       }
-      this.selected.emit({
-        file: outputFile,
-        originalFile,
-        imageMode,
-        useVenueAsAddress: this.useVenueAsAddress,
-        details,
-        meta: this.meta,
-      });
     } catch {
-      if (version === this.version) this.setError('checkFailed');
-    } finally {
-      if (version === this.version) {
-        this.busy = false;
-        this.cdr.markForCheck();
-      }
+      // Non-blocking: editor validation and user review still protect publishing
     }
+    return null;
   }
 
   private async checkAdvisoryQuota(version: number): Promise<void> {
@@ -1534,12 +1215,15 @@ export class QuickPostComponent implements OnDestroy {
     this.manualCropFile = null;
     this.imageMode = 'auto_fit_square';
     this.previewSlot = 'card';
+    this.autoCropEnabled = true;
+    this.detectedScreenshot = false;
     this.showCropModal = false;
+    this.applied = false;
+    this.showImageTools = false;
+    this.extractedTitle = '';
     this.details = null;
     this.meta = null;
-    this.useVenueAsAddress = false;
     this.consent = false;
-    this.confirmed = false;
     this.error = '';
     this.quotaWarning = null;
   }
