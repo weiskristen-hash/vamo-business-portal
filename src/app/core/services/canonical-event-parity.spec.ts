@@ -4,12 +4,6 @@ import { AuthService } from './auth.service';
 import { directusClient } from '../directus/directus-client';
 import { VamoEvent } from '../models/event.model';
 
-vi.mock('../directus/directus-client', () => ({
-  directusClient: {
-    request: vi.fn(),
-  },
-}));
-
 describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
   let service: BusinessService;
   let authServiceSpy: any;
@@ -38,7 +32,7 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
       safeRequest: vi.fn((fn) => fn()),
     };
 
-    clientRequestMock = vi.mocked(directusClient.request);
+    clientRequestMock = vi.spyOn(directusClient, 'request').mockResolvedValue(undefined as any);
     clientRequestMock.mockReset();
 
     TestBed.configureTestingModule({
@@ -114,7 +108,8 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
 
     const payload = extractPayload(clientRequestMock.mock.calls[0][0]);
     expect(payload.allDay).toBe(true);
-    expect(payload.to).toBeUndefined();
+    expect(payload.from).toBeNull();
+    expect(payload.to).toBeNull();
   });
 
   it('4. timed event: from and to formatted with seconds HH:mm:ss', async () => {
@@ -195,7 +190,7 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
 
     const payload = extractPayload(clientRequestMock.mock.calls[0][0]);
     expect(payload.from).toBe('18:00:00');
-    expect(payload.to).toBeUndefined();
+    expect(payload.to).toBeNull();
   });
 
   it('9. promotionStart is populated with exact full ISO timestamp on immediate event creation', async () => {
@@ -335,7 +330,7 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
     const updatePayload = extractPayload(clientRequestMock.mock.calls[1][0]);
     expect(updatePayload.name).toBe('Updated Name');
     expect(updatePayload.from).toBe('18:00:00');
-    expect(updatePayload.to).toBeUndefined();
+    expect(updatePayload.to).toBeNull();
     expect(updatePayload.currency).toBeUndefined();
   });
 
@@ -404,6 +399,7 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
         contactForPrice: false,
         price: 15,
         currency: 'USD',
+        price_unit: null,
         areas: {
           create: [{ areas_id: 'area-lt' }],
           update: [],
@@ -446,19 +442,16 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
         location_point: null,
         address: 'Playa Bonita',
         startDate: '2026-11-20',
-        endDate: undefined,
         allDay: true,
         mode: 'single',
         recurring: JSON.stringify({ days: [] }),
-        from: undefined,
-        to: undefined,
+        from: null,
+        to: null,
         promotionStart: fixedIso,
-        hasPromotion: undefined,
-        promoText: undefined,
         isFree: true,
         contactForPrice: false,
         price: 0,
-        currency: undefined,
+        price_unit: null,
         areas: {
           create: [{ areas_id: 'area-samana' }],
           update: [],
@@ -508,14 +501,13 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
         mode: 'recurring',
         recurring: JSON.stringify({ days: ['sat'] }),
         from: '21:00:00',
-        to: undefined,
+        to: null,
         promotionStart: fixedIso,
-        hasPromotion: undefined,
-        promoText: undefined,
         isFree: false,
         contactForPrice: true,
         price: 0,
         currency: 'DOP',
+        price_unit: null,
         areas: {
           create: [{ areas_id: 'area-pc' }],
           update: [],
@@ -603,6 +595,7 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
         contactForPrice: false,
         price: 25,
         currency: 'USD',
+        price_unit: null,
         areas: {
           create: [{ areas_id: 'area-sd' }],
           update: [],
@@ -739,18 +732,17 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
         location_point: null,
         address: '  Untrimmed Address 123  ', // NOT trimmed
         startDate: '2026-11-01',
-        endDate: undefined,
         allDay: false, // NOT coerced to truthy
         mode: 'single',
         recurring: JSON.stringify({ days: [] }),
         from: '19:00:00',
-        to: undefined, // openEnd: true omits to
+        to: null, // openEnd: true clears to
         hasPromotion: false, // strictly false
         promoText: null, // strictly null, not trimmed
         isFree: true,
         contactForPrice: false, // strictly false
         price: 0,
-        currency: undefined, // free event omits currency
+        price_unit: null,
         status: 'draft',
       });
       expect(payload.promotionStart).toBeUndefined(); // omitted

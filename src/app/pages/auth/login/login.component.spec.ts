@@ -44,6 +44,7 @@ describe('LoginComponent', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(I18nService).setLang('en');
     fixture = TestBed.createComponent(LoginComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();

@@ -1507,7 +1507,7 @@ describe('ListingEditorComponent', () => {
       expect(placementLabel.textContent?.trim()).toBe('Preview image as');
       expect(placementBtns.map((b) => b.textContent?.trim())).toEqual([
         'Event Details',
-        'What’s Hot',
+        'Main Feed',
         'Main Banner',
       ]);
       expect(placementBtns[0].classList.contains('active')).toBe(true);
@@ -1520,7 +1520,7 @@ describe('ListingEditorComponent', () => {
       expect(placementLabel.textContent?.trim()).toBe('Vista previa de la imagen');
       expect(placementBtns.map((b) => b.textContent?.trim())).toEqual([
         'Detalles del evento',
-        'What’s Hot',
+        'Feed principal',
         'Banner principal',
       ]);
     });

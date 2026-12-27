@@ -2787,17 +2787,40 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   applyQuickPost(selection: QuickPostSelection): void {
     if (!this.quickPostAvailable || !selection.details.isEvent || missingFlyerFields(selection.details, this.minStartDate).length) return;
     const d = selection.details;
+    const nextAddress =
+      (selection.useVenueAsAddress && d.venueText)
+        ? d.venueText
+        : (!this.draft.address?.trim() && d.venueText ? d.venueText : this.draft.address);
     this.draft = {
-      ...this.draft, name: d.name!, description: d.description!, category: d.category!, mode: 'single',
-      startDate: d.startDate, endDate: null, allDay: false, from: d.startTime,
-      to: d.endTime, openEnd: !d.endTime, recurring: { days: [] },
-      isFree: d.priceType === 'free', contactForPrice: d.priceType === 'contact',
+      ...this.draft,
+      name: d.name!,
+      description: d.description!,
+      category: d.category!,
+      mode: 'single',
+      startDate: d.startDate,
+      endDate: null,
+      allDay: false,
+      from: d.startTime,
+      to: d.endTime,
+      openEnd: !d.endTime,
+      recurring: { days: [] },
+      isFree: d.priceType === 'free',
+      contactForPrice: d.priceType === 'contact',
       price: d.priceType === 'paid' ? d.price! : 0,
-      currency: d.currency || undefined, price_unit: d.priceType === 'paid' ? d.priceUnit : null,
+      currency: d.currency || undefined,
+      price_unit: d.priceType === 'paid' ? d.priceUnit : null,
+      address: nextAddress,
     };
     this.multiDay = false;
-    this._galleryItems.push({key: 'new-' + (++this.nextGalleryKeySeq),kind:'new',file:selection.file,
-      original:selection.file,url:URL.createObjectURL(selection.file)});
+    const preservedOriginal = selection.originalFile || selection.file;
+    this._galleryItems.push({
+      key: 'new-' + (++this.nextGalleryKeySeq),
+      kind: 'new',
+      file: selection.file,
+      original: preservedOriginal,
+      fit: selection.imageMode === 'manual_crop' ? 'crop' : 'full',
+      url: URL.createObjectURL(selection.file),
+    });
     this.syncArraysFromGallery();
     this.markDirty();
     this.cdr.markForCheck();

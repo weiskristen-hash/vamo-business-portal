@@ -210,6 +210,7 @@ describe('FeaturedPackageCheckoutComponent & Localization Parity', () => {
   });
 
   it('shows localized unavailable reason when offer is disabled or sold out', async () => {
+    TestBed.inject(I18nService).setLang('en');
     stripeMock.getFeaturedPackageOffer.mockResolvedValueOnce(
       makeOffer({ enabled: false, reason: 'sold_out', options: [] }),
     );

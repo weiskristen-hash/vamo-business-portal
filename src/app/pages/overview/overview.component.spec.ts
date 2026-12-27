@@ -26,19 +26,22 @@ describe('OverviewComponent', () => {
     },
   };
 
+  const futureDate = (daysAhead: number): string =>
+    new Date(Date.now() + daysAhead * 86400_000).toISOString().slice(0, 10);
+
   const mockEvents = [
     {
       id: 'ev-1',
       name: 'Whale Watching Sunrise Tour',
       status: 'published' as const,
-      startDate: '2026-10-25',
+      startDate: futureDate(30),
       from: '06:30',
     },
     {
       id: 'ev-2',
       name: 'Waterfall Horseback Expedition',
       status: 'draft' as const,
-      startDate: '2026-10-26',
+      startDate: futureDate(31),
       from: '09:00',
     },
   ];
@@ -74,6 +77,7 @@ describe('OverviewComponent', () => {
         { provide: BusinessService, useValue: businessServiceSpy },
       ],
     }).compileComponents();
+    TestBed.inject(I18nService).setLang('en');
   });
 
   it('should create the overview component', () => {

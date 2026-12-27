@@ -194,7 +194,7 @@ describe('business-acquisition.util', () => {
     expect(mismatchResp.status).toBe(403);
 
     // 3. Verified Directus owner -> uses authoritative Directus fields & signs HMAC to CRM; on CRM 503 falls back to Command Center durable outbox
-    const fetchWithFallback = vi.fn(async (url: string) => {
+    const fetchWithFallback = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.startsWith('https://api.vamo-app.com/users/me')) {
         return new Response(
           JSON.stringify({

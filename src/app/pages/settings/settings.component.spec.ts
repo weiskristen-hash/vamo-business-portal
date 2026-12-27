@@ -14,7 +14,7 @@ describe('SettingsComponent (Account Settings V1)', () => {
   let i18nService: I18nService;
   let userSubject: BehaviorSubject<VamoUser | null>;
 
-  const initialUser: VamoUser = {
+  const initialUser = {
     id: 'user-456',
     first_name: 'Kristen',
     last_name: 'Weis',
@@ -25,7 +25,7 @@ describe('SettingsComponent (Account Settings V1)', () => {
       name: 'Cabarete Kite School',
       subscription_tier: 'basic',
     },
-  };
+  } as unknown as VamoUser;
 
   beforeEach(async () => {
     userSubject = new BehaviorSubject<VamoUser | null>(initialUser);
