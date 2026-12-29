@@ -778,3 +778,82 @@ textarea:focus-visible {
   flex-shrink: 0;
   accent-color: var(--vamo-pink, #F93CAD);
 }
+
+
+/* Compact Floating Review Navigation Control */
+#qp-status-banner {
+  scroll-margin-top: 84px;
+}
+
+.editor-page--has-qp-nav {
+  padding-bottom: 112px !important;
+}
+
+.qp-floating-nav {
+  position: fixed;
+  right: 24px;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.94);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.qp-floating-nav-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+  flex-shrink: 0;
+}
+
+.qp-floating-nav-count {
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #f8fafc;
+}
+
+.qp-floating-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--vamo-gradient-cta, linear-gradient(135deg, #F93CAD 0%, #0AB2DC 100%));
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.qp-floating-nav-btn:hover {
+  transform: translateY(-1px);
+}
+
+.qp-floating-nav-btn:active {
+  transform: translateY(0);
+}
+
+@media (max-width: 768px) {
+  .qp-floating-nav {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+}

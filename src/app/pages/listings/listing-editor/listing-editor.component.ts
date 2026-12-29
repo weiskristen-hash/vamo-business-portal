@@ -57,7 +57,7 @@ export interface EditorGalleryItem {
   standalone: true,
   imports: [CommonModule, RouterModule, FormsModule, TranslatePipe, FitImageComponent, InfoPopoverComponent, ImageEditorComponent, QuickPostComponent],
   template: `
-    <div class="editor-page">
+    <div class="editor-page" [class.editor-page--has-qp-nav]="showQuickPostFloatingNav">
       <!-- Top Navigation & Action Header -->
       <header class="editor-header">
         <div class="header-left">
@@ -202,14 +202,6 @@ export interface EditorGalleryItem {
                 </strong>
                 <div *ngIf="quickPostNotes">{{ quickPostNotes }}</div>
               </div>
-              <button
-                *ngIf="quickPostAttentionCount > 0"
-                type="button"
-                class="btn btn-secondary btn-sm"
-                (click)="scrollToFirstQuickPostAttention()"
-              >
-                {{ qpText('jumpNext') }}
-              </button>
             </div>
           </div>
 
@@ -1553,6 +1545,27 @@ export interface EditorGalleryItem {
         (applied)="onImageEditorApplied($event)"
         (cancelled)="onImageEditorCancelled()"
       ></app-image-editor>
+
+      <!-- Compact Floating Review Navigation Control (explicit tap-only navigation through unresolved fields) -->
+      <div
+        *ngIf="showQuickPostFloatingNav"
+        id="qp-floating-nav"
+        class="qp-floating-nav"
+        role="region"
+        [attr.aria-label]="qpFloatingNavCountLabel()"
+      >
+        <span class="qp-floating-nav-dot" aria-hidden="true"></span>
+        <span class="qp-floating-nav-count">{{ qpFloatingNavCountLabel() }}</span>
+        <button
+          type="button"
+          id="qp-floating-next-btn"
+          class="qp-floating-nav-btn"
+          (click)="scrollToNextQuickPostAttention()"
+        >
+          <span>{{ qpText('nextBtn') }}</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
 
       <!-- Discard Changes Modal Dialog -->
       <div *ngIf="showCancelConfirmModal" class="modal-backdrop" role="dialog" aria-modal="true">
@@ -2971,6 +2984,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   quickPostNotes: string | null = null;
   quickPostVenueSuggestion: string | null = null;
   quickPostAttention: Record<string, { severity: 'missing' | 'confirm'; message: string; confirmable: boolean }> = {};
+  private qpLastNavigatedField: string | null = null;
   private quickPostGalleryKey: string | null = null;
   private manuallyEditedFields = new Set<string>();
   pendingQuickPostOverwrite: {
@@ -3013,6 +3027,17 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     return Object.keys(this.quickPostAttention).length;
   }
 
+  get showQuickPostFloatingNav(): boolean {
+    return (
+      this.quickPostApplied &&
+      this.quickPostAttentionCount > 0 &&
+      !this.pendingQuickPostOverwrite &&
+      !this.isPastEvent &&
+      !this.activeImageEditor &&
+      !this.showCancelConfirmModal
+    );
+  }
+
   qpFieldSeverity(field: string): 'missing' | 'confirm' | null {
     return this.quickPostAttention[field]?.severity ?? null;
   }
@@ -3027,7 +3052,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         replaceAll: 'Replace with flyer details',
         duplicateTitle: 'Possible duplicate event',
         allClearTitle: 'Flyer details filled — ready for final review',
-        jumpNext: 'Jump to next field',
+        nextBtn: 'Next',
         confirmChip: 'Confirm',
         usingSavedBusinessLocation: 'Using your business’s saved location — change anytime for another venue.',
         venueSuggestionPrefix: 'Flyer mentions a different venue:',
@@ -3063,7 +3088,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         replaceAll: 'Reemplazar con datos del flyer',
         duplicateTitle: 'Posible evento duplicado',
         allClearTitle: 'Formulario completado desde el flyer — listo para revisar',
-        jumpNext: 'Ir al siguiente campo',
+        nextBtn: 'Siguiente',
         confirmChip: 'Confirmar',
         usingSavedBusinessLocation: 'Usando la ubicación guardada de tu negocio — cámbiala si el evento es en otro lugar.',
         venueSuggestionPrefix: 'El flyer menciona otro lugar:',
@@ -3099,7 +3124,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         replaceAll: 'Remplacer par le flyer',
         duplicateTitle: 'Doublon potentiel',
         allClearTitle: 'Formulaire rempli depuis le flyer — prêt à vérifier',
-        jumpNext: 'Champ suivant',
+        nextBtn: 'Suivant',
         confirmChip: 'Confirmer',
         usingSavedBusinessLocation: 'Lieu enregistré de votre établissement utilisé — modifiable pour un autre lieu.',
         venueSuggestionPrefix: 'Le flyer mentionne un autre lieu :',
@@ -3130,6 +3155,18 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       },
     };
     return copy[lang]?.[key] ?? copy.en[key] ?? key;
+  }
+
+  qpFloatingNavCountLabel(): string {
+    const count = this.quickPostAttentionCount;
+    const lang = this.i18n.lang();
+    if (lang === 'es') {
+      return count === 1 ? '1 campo por revisar' : `${count} campos por revisar`;
+    }
+    if (lang === 'fr') {
+      return count === 1 ? '1 champ à vérifier' : `${count} champs à vérifier`;
+    }
+    return count === 1 ? '1 field to review' : `${count} fields to review`;
   }
 
   qpAttentionSummary(): string {
@@ -3540,28 +3577,50 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     this.quickPostDuplicateWarning = selection.duplicateWarning || null;
     this.quickPostNotes = d.notes || null;
     this.quickPostAttention = attention;
+    this.qpLastNavigatedField = null;
 
     this.validateCurrentSchedule(false);
     this.markDirty();
     this.cdr.markForCheck();
 
-    // Automatically scroll to the first field requiring attention (or status banner if all clear)
-    this.scrollToFirstQuickPostAttention();
+    // Always open the populated form at the top starting with the event title (no mid-form auto-jump)
+    this.scrollToPopulatedFormTop();
   }
 
-  scrollToFirstQuickPostAttention(): void {
-    const firstKey = this.qpFieldOrder.find((k) => Boolean(this.quickPostAttention[k]));
-    const targetId = firstKey ? this.qpFieldElementIds[firstKey] : 'qp-status-banner';
-    this.scrollToElementId(targetId, Boolean(firstKey));
+  scrollToPopulatedFormTop(): void {
+    this.scrollToElementId('qp-status-banner', false, 'start');
   }
 
-  private scrollToElementId(elementId: string, focusControl = false): void {
+  scrollToNextQuickPostAttention(): string | null {
+    const unresolved = this.qpFieldOrder.filter((k) => Boolean(this.quickPostAttention[k]));
+    if (unresolved.length === 0) {
+      this.qpLastNavigatedField = null;
+      return null;
+    }
+
+    let nextKey = unresolved[0];
+    if (this.qpLastNavigatedField) {
+      const lastOrderIdx = this.qpFieldOrder.indexOf(this.qpLastNavigatedField as (typeof this.qpFieldOrder)[number]);
+      const following = unresolved.find((k) => this.qpFieldOrder.indexOf(k) > lastOrderIdx);
+      nextKey = following ?? unresolved[0];
+    }
+
+    this.qpLastNavigatedField = nextKey;
+    this.scrollToElementId(this.qpFieldElementIds[nextKey], true, 'center');
+    return nextKey;
+  }
+
+  private scrollToElementId(
+    elementId: string,
+    focusControl = false,
+    block: ScrollLogicalPosition = 'center',
+  ): void {
     if (typeof document === 'undefined') return;
     setTimeout(() => {
       const el = document.getElementById(elementId);
       if (!el) return;
       if (typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.scrollIntoView({ behavior: 'smooth', block });
       }
       if (focusControl && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) {
         try {

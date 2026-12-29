@@ -345,4 +345,90 @@ describe('ListingEditorComponent Quick Post direct auto-population', () => {
     expect(c2.draft.location_point?.coordinates).toEqual([-69.5511, 19.3311]);
     window.sessionStorage.removeItem('vamo_editor_recovery_new');
   });
+
+  it('opens populated form at top without auto-jumping, shows floating review nav only when fields need review, and navigates in natural order on explicit Next taps', () => {
+    const scrollTopSpy = vi.spyOn(component, 'scrollToPopulatedFormTop');
+    const scrollNextSpy = vi.spyOn(component, 'scrollToNextQuickPostAttention');
+
+    // Case A: Zero flagged fields -> floating review control hidden
+    component.applyQuickPost(
+      baseSelection({
+        startDate: '2027-01-15',
+        uncertainFields: [],
+        dateResolution: {
+          status: 'exact',
+          scheduleType: 'single',
+          suggestedDate: '2027-01-15',
+          endDate: null,
+          recurringDays: [],
+          isOvernight: false,
+          needsConfirmation: false,
+          reasonCode: 'exact_match',
+          summary: 'Exact date',
+          rawDateText: 'January 15, 2027',
+          parsedWeekday: 'fri',
+          actualWeekday: 'fri',
+        },
+      }),
+    );
+    fixture.detectChanges();
+    expect(scrollTopSpy).toHaveBeenCalledTimes(1);
+    expect(scrollNextSpy).not.toHaveBeenCalled();
+    expect(component.quickPostAttentionCount).toBe(0);
+    expect(component.showQuickPostFloatingNav).toBe(false);
+    expect(fixture.nativeElement.querySelector('#qp-floating-nav')).toBeNull();
+
+    // Case B: Multiple flagged fields (startDate inferred + missing priceType -> 2 fields)
+    component.applyQuickPost(
+      baseSelection({
+        priceType: null,
+        uncertainFields: ['startDate', 'priceType'],
+      }),
+    );
+    fixture.detectChanges();
+    expect(scrollTopSpy).toHaveBeenCalledTimes(2);
+    expect(scrollNextSpy).not.toHaveBeenCalled();
+    expect(component.quickPostAttentionCount).toBe(2);
+    expect(component.showQuickPostFloatingNav).toBe(true);
+    expect(fixture.nativeElement.querySelector('#qp-floating-nav')).not.toBeNull();
+
+    // Verify EN / ES / FR floating nav labels
+    const i18n = TestBed.inject(I18nService);
+    i18n.setLang('en');
+    expect(component.qpFloatingNavCountLabel()).toBe('2 fields to review');
+    expect(component.qpText('nextBtn')).toBe('Next');
+    i18n.setLang('es');
+    expect(component.qpFloatingNavCountLabel()).toBe('2 campos por revisar');
+    expect(component.qpText('nextBtn')).toBe('Siguiente');
+    i18n.setLang('fr');
+    expect(component.qpFloatingNavCountLabel()).toBe('2 champs à vérifier');
+    expect(component.qpText('nextBtn')).toBe('Suivant');
+    i18n.setLang('en');
+
+    // Explicit Next taps step through unresolved fields in natural form order: startDate -> pricing -> wraps to startDate
+    expect(component.scrollToNextQuickPostAttention()).toBe('startDate');
+    expect(component.scrollToNextQuickPostAttention()).toBe('pricing');
+    expect(component.scrollToNextQuickPostAttention()).toBe('startDate');
+
+    // Confirming a field updates count WITHOUT triggering any scroll
+    scrollNextSpy.mockClear();
+    scrollTopSpy.mockClear();
+    component.confirmQuickPostField('startDate');
+    fixture.detectChanges();
+    expect(component.quickPostAttentionCount).toBe(1);
+    expect(component.qpFloatingNavCountLabel()).toBe('1 field to review');
+    expect(scrollNextSpy).not.toHaveBeenCalled();
+    expect(scrollTopSpy).not.toHaveBeenCalled();
+    expect(component.showQuickPostFloatingNav).toBe(true);
+
+    // Explicit Next tap navigates to remaining unresolved field ('pricing')
+    expect(component.scrollToNextQuickPostAttention()).toBe('pricing');
+
+    // Resolving final field hides the floating review control automatically
+    component.confirmQuickPostField('pricing');
+    fixture.detectChanges();
+    expect(component.quickPostAttentionCount).toBe(0);
+    expect(component.showQuickPostFloatingNav).toBe(false);
+    expect(fixture.nativeElement.querySelector('#qp-floating-nav')).toBeNull();
+  });
 });
