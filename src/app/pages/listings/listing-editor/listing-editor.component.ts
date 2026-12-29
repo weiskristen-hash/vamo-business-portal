@@ -768,6 +768,9 @@ export interface EditorGalleryItem {
                   (ngModelChange)="onFieldEdited('address')"
                   required
                 />
+                <span *ngIf="isUsingSavedBusinessLocation" class="form-hint">
+                  {{ qpText('usingSavedBusinessLocation') }}
+                </span>
                 <div *ngIf="quickPostVenueSuggestion" class="qp-ed-venue-chip">
                   <span>{{ qpText('venueSuggestionPrefix') }} <strong>{{ quickPostVenueSuggestion }}</strong></span>
                   <button type="button" class="qp-ed-confirm-chip" (click)="applyQuickPostVenueSuggestion()">
@@ -3026,7 +3029,8 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         allClearTitle: 'Flyer details filled — ready for final review',
         jumpNext: 'Jump to next field',
         confirmChip: 'Confirm',
-        venueSuggestionPrefix: 'Flyer venue:',
+        usingSavedBusinessLocation: 'Using your business’s saved location — change anytime for another venue.',
+        venueSuggestionPrefix: 'Flyer mentions a different venue:',
         useFlyerVenue: 'Use as address',
         finalReviewCheck: 'I reviewed the event details, date/time, location, and image preview before publishing.',
         finalReviewRequired: 'Please confirm that you reviewed the Quick Post details before publishing.',
@@ -3061,7 +3065,8 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         allClearTitle: 'Formulario completado desde el flyer — listo para revisar',
         jumpNext: 'Ir al siguiente campo',
         confirmChip: 'Confirmar',
-        venueSuggestionPrefix: 'Lugar en el flyer:',
+        usingSavedBusinessLocation: 'Usando la ubicación guardada de tu negocio — cámbiala si el evento es en otro lugar.',
+        venueSuggestionPrefix: 'El flyer menciona otro lugar:',
         useFlyerVenue: 'Usar como dirección',
         finalReviewCheck: 'Revisé los detalles del evento, fecha/hora, ubicación y vista previa de la imagen antes de publicar.',
         finalReviewRequired: 'Confirma que revisaste los datos de Quick Post antes de publicar.',
@@ -3096,7 +3101,8 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         allClearTitle: 'Formulaire rempli depuis le flyer — prêt à vérifier',
         jumpNext: 'Champ suivant',
         confirmChip: 'Confirmer',
-        venueSuggestionPrefix: 'Lieu sur le flyer :',
+        usingSavedBusinessLocation: 'Lieu enregistré de votre établissement utilisé — modifiable pour un autre lieu.',
+        venueSuggestionPrefix: 'Le flyer mentionne un autre lieu :',
         useFlyerVenue: 'Utiliser comme adresse',
         finalReviewCheck: 'J’ai vérifié les informations, la date/heure, le lieu et l’aperçu image avant de publier.',
         finalReviewRequired: 'Veuillez confirmer la vérification des informations Quick Post avant de publier.',
@@ -3212,11 +3218,41 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     this.cdr.markForCheck();
   }
 
+  get isUsingSavedBusinessLocation(): boolean {
+    if (this.isEditMode) return false;
+    const hasSavedAddr = Boolean(this.providerAddress);
+    const hasSavedCoords = this.providerLat !== null && this.providerLng !== null;
+    if (!hasSavedAddr && !hasSavedCoords) return false;
+    const addrMatches = !hasSavedAddr || (this.draft.address || '').trim() === this.providerAddress;
+    const coordsMatch = !hasSavedCoords || (this.lat === this.providerLat && this.lng === this.providerLng);
+    return addrMatches && coordsMatch;
+  }
+
+  private extractValidCoordinates(location: any): { lat: number; lng: number } | null {
+    const coords = location?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) return null;
+    const lng = Number(coords[0]);
+    const lat = Number(coords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    if (lat === 0 && lng === 0) return null;
+    return { lat, lng };
+  }
+
+  private normalizeVenueCompare(value: string): string {
+    return value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
   applyQuickPost(selection: QuickPostSelection): void {
     if (!this.quickPostAvailable || !selection.details.isEvent) return;
     const d = selection.details;
 
-    // Detect manually entered fields that would be overwritten
+    // Detect manually entered fields that would be overwritten (location/address are never overwritten automatically)
     const conflictFields: string[] = [];
     if (this.manuallyEditedFields.has('name') && this.draft.name?.trim() && d.name && this.draft.name.trim() !== d.name) {
       conflictFields.push('name');
@@ -3232,9 +3268,6 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     }
     if (this.manuallyEditedFields.has('from') && this.draft.from && d.startTime && this.draft.from !== d.startTime) {
       conflictFields.push('from');
-    }
-    if (this.manuallyEditedFields.has('address') && this.draft.address?.trim() && d.venueText && this.draft.address.trim() !== d.venueText) {
-      conflictFields.push('address');
     }
     if (this.manuallyEditedFields.has('pricing') && d.priceType) {
       conflictFields.push('pricing');
@@ -3427,18 +3460,28 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       }
     }
 
-    // 3. Location — preserve existing business profile address & map coordinates by default!
+    // 3. Location — preserve saved business location & manually adjusted pins/addresses without extra confirmation
     this.quickPostVenueSuggestion = null;
     if (d.venueText) {
+      const flyerVenue = d.venueText.trim();
       const currentAddr = (this.draft.address || '').trim();
-      if (!currentAddr && canOverwrite('address')) {
-        this.draft.address = d.venueText;
+      if (!currentAddr && !this.manuallyEditedFields.has('address')) {
+        this.draft.address = flyerVenue;
         if (uncertain.has('venueText')) {
           attention['address'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
         }
-      } else if (currentAddr.toLowerCase() !== d.venueText.trim().toLowerCase()) {
-        // Keep business profile default address intact and offer 1-tap flyer venue chip
-        this.quickPostVenueSuggestion = d.venueText.trim();
+      } else if (currentAddr) {
+        const normFlyer = this.normalizeVenueCompare(flyerVenue);
+        const normCurrent = this.normalizeVenueCompare(currentAddr);
+        const normBusiness = this.normalizeVenueCompare(this.providerName || '');
+        const matchesExisting =
+          !normFlyer ||
+          normFlyer === normCurrent ||
+          (normBusiness.length >= 3 && normFlyer === normBusiness);
+        if (!matchesExisting) {
+          // Offer different flyer venue as an optional 1-tap alternative without overriding business location or pin
+          this.quickPostVenueSuggestion = flyerVenue;
+        }
       }
     } else if (!this.draft.address?.trim()) {
       attention['address'] = { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
@@ -3707,10 +3750,34 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     const provider = user?.provider_link;
     if (provider) {
       this.providerName = provider.name || 'Your Business';
-      this.providerAddress = provider.address || '';
-      if (provider.location?.coordinates) {
-        this.providerLng = provider.location.coordinates[0];
-        this.providerLat = provider.location.coordinates[1];
+      this.providerAddress = (provider.address || '').trim();
+      const validCoords = this.extractValidCoordinates(provider.location);
+      if (validCoords) {
+        this.providerLat = validCoords.lat;
+        this.providerLng = validCoords.lng;
+      }
+
+      // Defensive fallback only when session provider_link did not include address/location yet (zero extra call otherwise)
+      if (
+        provider.id &&
+        provider.address === undefined &&
+        provider.location === undefined &&
+        typeof (this.businessService as any).getProviderById === 'function'
+      ) {
+        try {
+          const fullProvider = await this.businessService.getProviderById(provider.id);
+          if (fullProvider) {
+            if (!this.providerName && fullProvider.name) this.providerName = fullProvider.name;
+            this.providerAddress = (fullProvider.address || '').trim();
+            const fetchedCoords = this.extractValidCoordinates(fullProvider.location);
+            if (fetchedCoords) {
+              this.providerLat = fetchedCoords.lat;
+              this.providerLng = fetchedCoords.lng;
+            }
+          }
+        } catch {
+          // Fall back cleanly to existing manual location selection workflow
+        }
       }
     }
 
@@ -3796,13 +3863,17 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     this.draft.promotionStart = new Date().toISOString();
     this.draft.price_unit = 'per_person';
     this.draft.address = this.providerAddress;
-    this.lat = this.providerLat;
-    this.lng = this.providerLng;
-    if (this.lat !== null && this.lng !== null) {
+    if (this.providerLat !== null && this.providerLng !== null) {
+      this.lat = this.providerLat;
+      this.lng = this.providerLng;
       this.draft.location_point = {
         type: 'Point',
-        coordinates: [Number(this.lng), Number(this.lat)],
+        coordinates: [Number(this.providerLng), Number(this.providerLat)],
       };
+    } else {
+      this.lat = null;
+      this.lng = null;
+      this.draft.location_point = null;
     }
   }
 
@@ -3940,8 +4011,10 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         hasPromotion: this.draft.hasPromotion,
         promoText: this.draft.promoText,
         address: this.draft.address,
+        addressCustomized: this.manuallyEditedFields.has('address'),
         lat: this.lat,
         lng: this.lng,
+        locationCustomized: this.manuallyEditedFields.has('location'),
         selectedAreaId: this.selectedAreaId,
         multiDay: this.multiDay,
         existingImageOrder: this.imageOrderModified
@@ -4012,10 +4085,41 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
           this.draft.to = this.savedTimedTo || '22:00';
         }
       }
-      if (data.address && !this.draft.address) this.draft.address = data.address;
+      if (
+        typeof data.address === 'string' &&
+        data.address &&
+        (!this.draft.address || data.addressCustomized || (!this.isEditMode && data.address !== this.providerAddress))
+      ) {
+        this.draft.address = data.address;
+        if (data.addressCustomized || data.address !== this.providerAddress) {
+          this.manuallyEditedFields.add('address');
+        }
+      }
       if (data.selectedAreaId && !this.selectedAreaId) this.selectedAreaId = data.selectedAreaId;
-      if (data.lat !== undefined && this.lat === null) this.lat = data.lat;
-      if (data.lng !== undefined && this.lng === null) this.lng = data.lng;
+      if (data.lat !== undefined && data.lng !== undefined) {
+        const hasValidSaved =
+          typeof data.lat === 'number' &&
+          typeof data.lng === 'number' &&
+          Number.isFinite(data.lat) &&
+          Number.isFinite(data.lng);
+        const differsFromProvider =
+          hasValidSaved && (data.lat !== this.providerLat || data.lng !== this.providerLng);
+        if (data.locationCustomized) {
+          this.lat = hasValidSaved ? data.lat : null;
+          this.lng = hasValidSaved ? data.lng : null;
+          this.draft.location_point = hasValidSaved
+            ? { type: 'Point', coordinates: [data.lng, data.lat] }
+            : null;
+          this.manuallyEditedFields.add('location');
+        } else if (hasValidSaved && (this.lat === null || (!this.isEditMode && differsFromProvider))) {
+          this.lat = data.lat;
+          this.lng = data.lng;
+          this.draft.location_point = { type: 'Point', coordinates: [data.lng, data.lat] };
+          if (differsFromProvider) {
+            this.manuallyEditedFields.add('location');
+          }
+        }
+      }
       if (data.price_unit) this.draft.price_unit = data.price_unit;
       if (data.recurring && typeof data.recurring === 'object' && Array.isArray(data.recurring.days)) {
         this.draft.recurring = data.recurring;
@@ -4351,6 +4455,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       coordinates: [lng, lat],
     };
     this.locationError = null;
+    this.manuallyEditedFields.add('location');
     this.markDirty();
 
     if (this.map && (window as any).L) {
@@ -4387,9 +4492,11 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   useBusinessLocation(): void {
     if (this.providerLat !== null && this.providerLng !== null) {
       this.setCoordinates(this.providerLat, this.providerLng, true);
-      if (!this.draft.address && this.providerAddress) {
+      if (this.providerAddress) {
         this.draft.address = this.providerAddress;
       }
+      this.manuallyEditedFields.delete('location');
+      this.manuallyEditedFields.delete('address');
     }
   }
 
@@ -4428,6 +4535,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       this.marker.remove();
       this.marker = null;
     }
+    this.manuallyEditedFields.add('location');
     this.markDirty();
     this.cdr.markForCheck();
   }

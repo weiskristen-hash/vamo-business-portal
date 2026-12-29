@@ -63,6 +63,7 @@ describe('ListingEditorComponent Quick Post direct auto-population', () => {
   });
 
   beforeEach(async () => {
+    window.sessionStorage.clear();
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:http://localhost/editor-flyer');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
@@ -247,5 +248,101 @@ describe('ListingEditorComponent Quick Post direct auto-population', () => {
     expect((component.draft.recurring as any)?.days).toEqual(['fri', 'sat']);
     expect(component.quickPostAttention['recurring']?.severity).toBe('confirm');
     expect(component.validateCurrentSchedule(true)).toBe(true);
+  });
+
+  it('auto-populates business address and map pin for manual creation with zero extra confirmation and EN/ES/FR hints', () => {
+    // Manual creation (no Quick Post called): saved business location already pre-populated
+    expect(component.draft.address).toBe('Calle Principal 42, Las Terrenas');
+    expect(component.lat).toBe(19.3175);
+    expect(component.lng).toBe(-69.5422);
+    expect(component.draft.location_point).toEqual({
+      type: 'Point',
+      coordinates: [-69.5422, 19.3175],
+    });
+    expect(component.isDirty).toBe(false);
+    expect(component.isUsingSavedBusinessLocation).toBe(true);
+    expect(component.quickPostAttention['address']).toBeUndefined();
+
+    // Multilingual EN/ES/FR support for saved location hint and optional venue alternative
+    const i18n = TestBed.inject(I18nService);
+    i18n.setLang('en');
+    expect(component.qpText('usingSavedBusinessLocation')).toContain('saved location');
+    i18n.setLang('es');
+    expect(component.qpText('usingSavedBusinessLocation')).toContain('ubicación guardada');
+    i18n.setLang('fr');
+    expect(component.qpText('usingSavedBusinessLocation')).toContain('Lieu enregistré');
+    i18n.setLang('en');
+  });
+
+  it('preserves manually adjusted address and map pin across Quick Post and never mutates business profile', () => {
+    const auth = TestBed.inject(AuthService);
+    const originalProfileAddress = auth.currentUser!.provider_link!.address;
+    const originalProfileCoords = [...auth.currentUser!.provider_link!.location!.coordinates];
+
+    // User manually adjusts address & moves the pin to an off-site beach location
+    component.draft.address = 'Playa Cosón Beachfront';
+    component.onFieldEdited('address');
+    component.setCoordinates(19.325, -69.58, false);
+    expect(component.isUsingSavedBusinessLocation).toBe(false);
+
+    // Quick Post runs with a flyer mentioning yet another venue
+    component.applyQuickPost(baseSelection({ venueText: 'Playa Bonita Beach Lounge' }));
+
+    // Must NOT prompt to overwrite address, must preserve manually moved pin & address,
+    // and offer flyer venue only as an optional alternative
+    expect(component.pendingQuickPostOverwrite).toBeNull();
+    expect(component.draft.address).toBe('Playa Cosón Beachfront');
+    expect(component.lat).toBe(19.325);
+    expect(component.lng).toBe(-69.58);
+    expect(component.quickPostAttention['address']).toBeUndefined();
+    expect(component.quickPostVenueSuggestion).toBe('Playa Bonita Beach Lounge');
+
+    // Accepting the optional venue updates only the event address — never the business profile!
+    component.applyQuickPostVenueSuggestion();
+    expect(component.draft.address).toBe('Playa Bonita Beach Lounge');
+    expect(auth.currentUser!.provider_link!.address).toBe(originalProfileAddress);
+    expect(auth.currentUser!.provider_link!.location!.coordinates).toEqual(originalProfileCoords);
+  });
+
+  it('falls back cleanly when business has no valid saved coordinates (missing or [0, 0])', async () => {
+    const auth = TestBed.inject(AuthService);
+    auth.currentUser!.provider_link = {
+      id: 'prov-nocoords',
+      name: 'No Coords Cafe',
+      address: '',
+      location: { type: 'Point', coordinates: [0, 0] },
+    } as any;
+
+    const f2 = TestBed.createComponent(ListingEditorComponent);
+    const c2 = f2.componentInstance;
+    vi.spyOn(c2, 'initMap').mockResolvedValue();
+    await c2.ngOnInit();
+
+    expect(c2.providerLat).toBeNull();
+    expect(c2.providerLng).toBeNull();
+    expect(c2.lat).toBeNull();
+    expect(c2.lng).toBeNull();
+    expect(c2.draft.location_point).toBeNull();
+    expect(c2.draft.address).toBe('');
+    expect(c2.isUsingSavedBusinessLocation).toBe(false);
+  });
+
+  it('preserves manually adjusted location across draft recovery instead of reverting to business default', async () => {
+    window.sessionStorage.removeItem('vamo_editor_recovery_new');
+    component.draft.address = 'Custom Rooftop Venue';
+    component.onFieldEdited('address');
+    component.setCoordinates(19.3311, -69.5511, false);
+
+    // Simulate reopening /app/listings/create with draft recovery present
+    const f2 = TestBed.createComponent(ListingEditorComponent);
+    const c2 = f2.componentInstance;
+    vi.spyOn(c2, 'initMap').mockResolvedValue();
+    await c2.ngOnInit();
+
+    expect(c2.draft.address).toBe('Custom Rooftop Venue');
+    expect(c2.lat).toBe(19.3311);
+    expect(c2.lng).toBe(-69.5511);
+    expect(c2.draft.location_point?.coordinates).toEqual([-69.5511, 19.3311]);
+    window.sessionStorage.removeItem('vamo_editor_recovery_new');
   });
 });

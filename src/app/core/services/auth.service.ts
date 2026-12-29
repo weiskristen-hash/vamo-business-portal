@@ -439,6 +439,8 @@ export class AuthService implements OnDestroy {
     'role.name',
     'provider_link.id',
     'provider_link.name',
+    'provider_link.address',
+    'provider_link.location',
     'provider_link.subscription_tier',
     'provider_link.logo.id',
     'provider_link.status',
