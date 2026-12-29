@@ -52,13 +52,12 @@ function config(): FlyerAnalysisEnv {
     QUICK_POST_ENABLED: 'true',
     QUICK_POST_MODEL: 'gpt-4.1-mini',
     QUICK_POST_OPENAI_KEY: 'mock-key',
-    QUICK_POST_PILOT_PROVIDER_IDS: provider,
     QUICK_POST_RATE_LIMIT: { limit: vi.fn(async () => ({ success: true })) },
   };
 }
 
 function mockFetch(
-  id = provider,
+  id: string | null = provider,
   result: unknown = sample,
   opts?: { userStatus?: string; providerStatus?: string },
 ) {
@@ -70,7 +69,7 @@ function mockFetch(
         data: {
           id: 'customer',
           status: opts?.userStatus ?? 'active',
-          provider_link: { id, status: opts?.providerStatus ?? 'published' },
+          provider_link: id ? { id, status: opts?.providerStatus ?? 'published' } : null,
         },
       });
     }
@@ -107,13 +106,35 @@ describe('Quick Post extraction safety & deterministic date resolution', () => {
     expect(f).not.toHaveBeenCalled();
   });
 
-  it('checks pilot provider membership and active provider status before paid processing', async () => {
-    const f = mockFetch('different-provider');
-    expect((await handleFlyerAnalysis(request(), config(), f, FIXED_NOW)).status).toBe(403);
-    expect(f).toHaveBeenCalledTimes(1);
+  it('allows any authenticated active staging business profile (e.g. Isla Labs Admin) while rejecting missing or inactive profiles before paid processing', async () => {
+    // Any active authorized staging business profile succeeds without an individual allowlist
+    const fIslaAdmin = mockFetch('isla-labs-admin-provider', sample, { providerStatus: 'published' });
+    expect((await handleFlyerAnalysis(request(), config(), fIslaAdmin, FIXED_NOW)).status).toBe(200);
+    expect(fIslaAdmin).toHaveBeenCalledTimes(2);
 
+    const fDraftBusiness = mockFetch('isla-labs-admin-draft', sample, { providerStatus: 'draft' });
+    expect((await handleFlyerAnalysis(request(), config(), fDraftBusiness, FIXED_NOW)).status).toBe(200);
+    expect(fDraftBusiness).toHaveBeenCalledTimes(2);
+
+    // Account with no linked business profile is rejected before OpenAI
+    const fNoProvider = mockFetch(null);
+    const noProvRes = await handleFlyerAnalysis(request(), config(), fNoProvider, FIXED_NOW);
+    expect(noProvRes.status).toBe(403);
+    expect((await noProvRes.json()).error).toBe('business_profile_required');
+    expect(fNoProvider).toHaveBeenCalledTimes(1);
+
+    // Inactive user account is rejected before OpenAI
+    const fInactiveUser = mockFetch(provider, sample, { userStatus: 'suspended' });
+    const inactiveUserRes = await handleFlyerAnalysis(request(), config(), fInactiveUser, FIXED_NOW);
+    expect(inactiveUserRes.status).toBe(403);
+    expect((await inactiveUserRes.json()).error).toBe('account_inactive');
+    expect(fInactiveUser).toHaveBeenCalledTimes(1);
+
+    // Suspended / archived / deleted / inactive provider is rejected before OpenAI
     const fSuspended = mockFetch(provider, sample, { providerStatus: 'suspended' });
-    expect((await handleFlyerAnalysis(request(), config(), fSuspended, FIXED_NOW)).status).toBe(403);
+    const suspRes = await handleFlyerAnalysis(request(), config(), fSuspended, FIXED_NOW);
+    expect(suspRes.status).toBe(403);
+    expect((await suspRes.json()).error).toBe('provider_inactive');
     expect(fSuspended).toHaveBeenCalledTimes(1);
   });
 

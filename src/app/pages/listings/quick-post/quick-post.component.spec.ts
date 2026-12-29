@@ -205,14 +205,14 @@ describe('QuickPostComponent (direct form auto-populate flow)', () => {
     expect(updates.length).toBe(2);
   });
 
-  it('surfaces distinct localized error messages for 403 pilot, 429 rate-limit, and 401 auth errors', async () => {
+  it('surfaces distinct localized error messages for 403 unauthorized business profile, 429 rate-limit, and 401 auth errors', async () => {
     component.file = makeJpgFile();
     component.consent = true;
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'not_in_pilot' }), { status: 403 }));
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'provider_inactive' }), { status: 403 }));
     await component.analyze();
-    expect(component.error).toContain('pilot');
+    expect(component.error).toContain('business profile');
 
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429 }));
     await component.analyze();

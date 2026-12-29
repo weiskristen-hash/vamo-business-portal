@@ -17,7 +17,6 @@ export interface FlyerAnalysisEnv {
   QUICK_POST_ENABLED?: string;
   QUICK_POST_OPENAI_KEY?: string;
   QUICK_POST_MODEL?: string;
-  QUICK_POST_PILOT_PROVIDER_IDS?: string;
   QUICK_POST_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
@@ -128,8 +127,7 @@ export async function handleFlyerAnalysis(
   if (
     !env.QUICK_POST_OPENAI_KEY ||
     !env.QUICK_POST_MODEL ||
-    !env.QUICK_POST_RATE_LIMIT ||
-    !env.QUICK_POST_PILOT_PROVIDER_IDS?.trim()
+    !env.QUICK_POST_RATE_LIMIT
   ) {
     return json(503, { error: 'not_configured' });
   }
@@ -156,20 +154,22 @@ export async function handleFlyerAnalysis(
     return json(503, { error: 'auth_unavailable' });
   }
 
-  if (user?.status && user.status !== 'active') {
+  if (!user?.id) {
+    return json(401, { error: 'authentication_required' });
+  }
+  if (user.status && user.status.toLowerCase() !== 'active') {
     return json(403, { error: 'account_inactive' });
   }
-  const provider = user?.provider_link?.id;
-  const providerStatus = user?.provider_link?.status;
-  if (providerStatus && ['suspended', 'archived', 'deleted'].includes(providerStatus.toLowerCase())) {
-    return json(403, { error: 'provider_inactive' });
+  const provider = user.provider_link?.id;
+  if (!provider) {
+    return json(403, { error: 'business_profile_required' });
   }
-
-  const allowedProviders = env.QUICK_POST_PILOT_PROVIDER_IDS.split(',')
-    .map((v) => v.trim())
-    .filter(Boolean);
-  if (!user?.id || !provider || !allowedProviders.includes(provider)) {
-    return json(403, { error: 'not_in_pilot' });
+  const providerStatus = user.provider_link?.status;
+  if (
+    providerStatus &&
+    ['suspended', 'archived', 'deleted', 'inactive'].includes(providerStatus.toLowerCase())
+  ) {
+    return json(403, { error: 'provider_inactive' });
   }
 
   let bytes: Uint8Array;

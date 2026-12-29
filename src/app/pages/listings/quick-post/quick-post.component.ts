@@ -53,7 +53,7 @@ type QuickPostErrorCode =
   | 'invalid'
   | 'oversize'
   | 'auth'
-  | 'pilot'
+  | 'forbidden'
   | 'rateLimited'
   | 'unreadable'
   | 'unavailable'
@@ -98,7 +98,7 @@ const COPY = {
       invalid: 'Please choose a valid JPG, PNG, or WebP image up to 8 MB.',
       oversize: 'This image exceeds the 8 MB limit. Please choose a smaller file.',
       auth: 'Your session expired. Sign in again to use Quick Post.',
-      pilot: 'Quick Post is currently limited to approved staging pilot accounts.',
+      forbidden: 'An active, authorized staging business profile is required to use Quick Post.',
       rateLimited: 'Too many flyer scans in a short time. Please wait a minute and try again.',
       unreadable: 'We could not read clear event text from this image. Please fill in the form below.',
       unavailable: 'Flyer analysis is temporarily unavailable. You can still fill the form manually below.',
@@ -143,7 +143,7 @@ const COPY = {
       invalid: 'Elige una imagen JPG, PNG o WebP válida de hasta 8 MB.',
       oversize: 'La imagen supera el límite de 8 MB. Elige un archivo más liviano.',
       auth: 'Tu sesión expiró. Inicia sesión de nuevo para usar Quick Post.',
-      pilot: 'Quick Post está habilitado solo para cuentas piloto aprobadas en staging.',
+      forbidden: 'Se requiere un perfil de negocio activo y autorizado en staging para usar Quick Post.',
       rateLimited: 'Demasiados análisis en poco tiempo. Espera un minuto e inténtalo de nuevo.',
       unreadable: 'No pudimos leer texto claro del evento. Completa el formulario abajo.',
       unavailable: 'El análisis no está disponible por ahora. Puedes completar el formulario manualmente abajo.',
@@ -188,7 +188,7 @@ const COPY = {
       invalid: 'Choisissez une image JPG, PNG ou WebP valide de 8 Mo maximum.',
       oversize: 'Cette image dépasse la limite de 8 Mo. Choisissez un fichier plus léger.',
       auth: 'Votre session a expiré. Reconnectez-vous pour utiliser Quick Post.',
-      pilot: 'Quick Post est limité aux comptes pilotes autorisés en staging.',
+      forbidden: 'Un profil établissement actif et autorisé en staging est requis pour utiliser Quick Post.',
       rateLimited: 'Trop d’analyses en peu de temps. Patientez une minute avant de réessayer.',
       unreadable: 'Impossible de lire clairement cet événement. Remplissez le formulaire ci-dessous.',
       unavailable: 'Analyse indisponible pour le moment. Vous pouvez remplir le formulaire manuellement.',
@@ -1098,7 +1098,7 @@ export class QuickPostComponent implements OnDestroy {
         const errBody = (await r.json().catch(() => null)) as { error?: string } | null;
         const errCode = errBody?.error;
         if (r.status === 401) this.setError('auth');
-        else if (r.status === 403 && errCode !== 'invalid_origin') this.setError('pilot');
+        else if (r.status === 403 && errCode !== 'invalid_origin') this.setError('forbidden');
         else if (r.status === 413) this.setError('oversize');
         else if (r.status === 415) this.setError('invalid');
         else if (r.status === 422) this.setError('unreadable');

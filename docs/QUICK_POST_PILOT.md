@@ -25,7 +25,7 @@ VAMO Quick Post turns a business flyer or Instagram/Facebook screenshot into a n
 | `POST /api/quick-post/analyze` | Disabled (`404`/`405`) | Enabled when `ENVIRONMENT=staging` & `QUICK_POST_ENABLED=true` |
 | Vision Model (`QUICK_POST_MODEL`) | Not configured | `gpt-4.1-mini` |
 | Server-Side Key (`QUICK_POST_OPENAI_KEY`) | Not configured | Encrypted Worker secret on `business-staging` only |
-| Pilot Allowlist (`QUICK_POST_PILOT_PROVIDER_IDS`) | Not configured | Encrypted Worker secret (comma-separated staging provider UUIDs) |
+| Staging Access Policy | Disabled | All authenticated accounts with an active, authorized staging business profile (`provider_link`) |
 | Rate Limit (`QUICK_POST_RATE_LIMIT`) | Not configured | `10 requests / 60s` per provider + global (`namespace_id: 726491237`) |
 
 ### Staging Build & Deploy Commands (Staging Only)
@@ -119,7 +119,7 @@ POST https://staging-business.vamo-app.com/api/quick-post/analyze
 | HTTP | Error Code | Client Handling |
 |---|---|---|
 | `401` | `authentication_required` | Token missing/expired; prompt re-login. |
-| `403` | `invalid_origin` / `not_in_pilot` / `account_inactive` / `provider_inactive` | Origin mismatch, non-pilot account, or inactive business. |
+| `403` | `invalid_origin` / `business_profile_required` / `account_inactive` / `provider_inactive` | Origin mismatch, missing linked business profile, or inactive user/business profile. |
 | `404` | `not_available` | Disabled in environment (e.g. production). |
 | `413` | `image_too_large` | Exceeds 8 MiB. |
 | `415` | `invalid_image` | Unsupported MIME or magic-byte mismatch. |
