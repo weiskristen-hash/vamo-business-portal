@@ -857,5 +857,85 @@ describe('OnboardingComponent (Canonical Source Parity)', () => {
     });
   });
 
+  describe('Multi-Source Quick Setup: Manual Overwrite Protection, Conflicts & Multi-Location Discovery', () => {
+    it('never overwrites manually entered values without confirmation, surfaces conflicts, places verified pin, and requires confirmation for discovered extra locations', async () => {
+      component.selectedArea.set(mockAreas[0]);
+      component.currentStep.set('business-details');
+      component.businessName = 'My Custom Restaurant Name';
+      component.businessPhone = '+1 809 555 9999';
+      fixture.detectChanges();
+
+      await component.applyQuickSetup({
+        details: {
+          isBusinessInfo: true,
+          name: 'Extracted Restaurant Name',
+          description: 'Warm coastal kitchen with fresh seafood, cocktails, and sunset music.',
+          businessType: 'restaurant',
+          address: 'Francisco Alberto Camaño Deño 11, Las Terrenas',
+          destination: 'Las Terrenas',
+          phone: '+1 809 555 1111',
+          whatsapp: '+1 809 555 1111',
+          email: 'hola@chinas.do',
+          website: 'https://chinas.do',
+          instagram: '@chinas.lt',
+          facebook: null,
+          googleBusinessLink: 'https://maps.app.goo.gl/96iWbWgaMy6pZCeK6',
+          openingHours: null,
+          hasLogoCandidate: false,
+          uncertainFields: [],
+          conflictingFields: [
+            { field: 'phone', values: ['+1 809 555 1111', '+1 809 555 2222'], note: 'Website vs Maps' },
+          ],
+          additionalLocations: [
+            {
+              name: 'CHIÑAS Cabarete',
+              address: 'Playa Cabarete 5',
+              destination: 'Cabarete',
+              phone: '+1 809 555 3333',
+              whatsapp: null,
+              openingHours: null,
+              googleMapsUrl: null,
+              verifiedPin: { lat: 19.751, lng: -70.411, source: 'google_places' },
+              source: 'google_maps',
+            },
+          ],
+          verifiedPin: { lat: 19.3124, lng: -69.5418, source: 'google_places' },
+          notes: null,
+        },
+        meta: null,
+        logoFile: null,
+      });
+      fixture.detectChanges();
+
+      // Manually typed name and phone were NOT overwritten silently
+      expect(component.businessName).toBe('My Custom Restaurant Name');
+      expect(component.businessPhone).toBe('+1 809 555 9999');
+      expect(component.pendingManualOverwrites().map((o) => o.field)).toContain('name');
+      expect(component.pendingManualOverwrites().map((o) => o.field)).toContain('phone');
+
+      // Empty fields WERE populated automatically
+      expect(component.businessDescription).toContain('Warm coastal kitchen');
+      expect(component.businessEmail).toBe('hola@chinas.do');
+      expect(component.businessGoogleMapsLink).toBe('https://maps.app.goo.gl/96iWbWgaMy6pZCeK6');
+
+      // Verified Google Places pin placed accurately
+      expect(component.businessPinLat).toBe(19.3124);
+      expect(component.businessPinLng).toBe(-69.5418);
+
+      // Conflicts and discovered extra locations require explicit user action
+      expect(component.quickSetupConflicts().length).toBe(1);
+      expect(component.discoveredLocations().length).toBe(1);
+      expect(component.discoveredLocations()[0].selected).toBe(false);
+
+      // Owner confirms overwrite for name and selects the discovered extra location
+      component.confirmOverwriteSuggestion('name');
+      expect(component.businessName).toBe('Extracted Restaurant Name');
+      component.dismissOverwriteSuggestion('phone');
+      expect(component.businessPhone).toBe('+1 809 555 9999');
+      component.toggleDiscoveredLocation(0);
+      expect(component.discoveredLocations()[0].selected).toBe(true);
+    });
+  });
+
 });
 

@@ -601,6 +601,7 @@ export class AddLocationComponent implements OnInit, AfterViewInit, OnDestroy {
   lat: number | null = null;
   lng: number | null = null;
   location: { type: 'Point'; coordinates: [number, number] } | null = null;
+  googleMapsLink = '';
 
   touched = { name: false, address: false, area: false, phone: false };
 
@@ -759,19 +760,29 @@ export class AddLocationComponent implements OnInit, AfterViewInit, OnDestroy {
       this.waSameAsPhone = Boolean(sameDigits);
       this.whatsapp = sameDigits ? '' : d.whatsapp;
     }
+    if (d.googleBusinessLink) {
+      this.googleMapsLink = d.googleBusinessLink;
+    }
     if (d.openingHours && d.openingHours.length > 0) {
       this.copyOpeningTimes = false;
       this.customOpeningHours = d.openingHours.map((h: OpeningHour) => ({ ...h }));
     }
-    const matchedArea = this.locationIntelligence.matchDestinationArea(d.destination, this.areas());
+    const matchedArea = this.locationIntelligence.matchDestinationArea(
+      d.destination,
+      this.areas(),
+      d.verifiedPin ? { lat: d.verifiedPin.lat, lng: d.verifiedPin.lng } : null,
+    );
     if (matchedArea) {
       this.selectedAreaId = matchedArea.id;
     }
 
-    await Promise.all([
-      d.address ? this.searchAddress(d.destination) : Promise.resolve(),
-      this.checkDuplicateBusinesses(),
-    ]);
+    const pinTask = d.verifiedPin
+      ? Promise.resolve().then(() => this.setPin(d.verifiedPin!.lat, d.verifiedPin!.lng))
+      : d.address
+        ? this.searchAddress(d.destination)
+        : Promise.resolve();
+
+    await Promise.all([pinTask, this.checkDuplicateBusinesses()]);
     this.cdr.markForCheck();
   }
 
@@ -845,6 +856,7 @@ export class AddLocationComponent implements OnInit, AfterViewInit, OnDestroy {
     return {
       ...copied,
       ...(logoId ? { logo: logoId } : {}),
+      ...(this.googleMapsLink.trim() ? { google_business_link: this.googleMapsLink.trim() } : {}),
       opening_times: openingTimes,
       name: this.name.trim(),
       phone: this.phone.trim(),

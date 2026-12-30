@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   BusinessSetupEnv,
+  discoverRelevantSubpages,
   extractStructuredWebsiteContext,
   handleBusinessSetupExtraction,
+  resolveGoogleMapsSource,
 } from './business-setup-analysis';
 import { handleFlyerAnalysis } from './flyer-analysis';
-import { validateQuickSetupWebsiteUrl } from '../app/core/quick-setup/business-setup-contract';
+import {
+  parseCanonicalGoogleMapsUrl,
+  validateGoogleMapsUrl,
+  validateQuickSetupWebsiteUrl,
+} from '../app/core/quick-setup/business-setup-contract';
 
 const STAGING_ORIGIN = 'https://staging-business.vamo-app.com';
 const VALID_PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
@@ -224,5 +230,249 @@ describe('Quick Setup — Business Setup Extraction & Auth Gate', () => {
     const res = await handleBusinessSetupExtraction(req, baseEnv(), mockFetch as unknown as typeof fetch);
     expect(res.status).toBe(422);
     expect(((await res.json()) as any).error).toBe('robots_disallowed');
+  });
+
+  it('resolves Google Maps shortlink (96iWbWgaMy6pZCeK6) via redirect header + official Google Places API without scraping HTML', async () => {
+    expect(validateGoogleMapsUrl('https://maps.app.goo.gl/96iWbWgaMy6pZCeK6')).toEqual({
+      ok: true,
+      normalizedUrl: 'https://maps.app.goo.gl/96iWbWgaMy6pZCeK6',
+      isShortLink: true,
+    });
+    expect(validateGoogleMapsUrl('https://evil.example/maps/place/foo')).toEqual({
+      ok: false,
+      code: 'invalid_maps_url',
+    });
+
+    const canonicalMaps =
+      'https://www.google.com/maps/place/CHI%C3%91AS+Restaurante,+Francisco+Alberto+Cama%C3%B1o+De%C3%B1o+11,+Las+Terrenas+32000/data=!4m2!3m1!1s0x8eaefbbbac2c1043:0xe040a51b47ee7f52';
+    const parsedUrl = parseCanonicalGoogleMapsUrl(canonicalMaps);
+    expect(parsedUrl.nameHint).toBe('CHIÑAS Restaurante');
+    expect(parsedUrl.destinationHint).toBe('Las Terrenas');
+
+    const calledUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/users/me')) {
+        return new Response(
+          JSON.stringify({ data: { id: 'u-maps', email: 'chinas@example.com', status: 'active', provider_link: null } }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://maps.app.goo.gl/96iWbWgaMy6pZCeK6') {
+        return new Response(null, { status: 302, headers: { Location: canonicalMaps } });
+      }
+      if (url === 'https://places.googleapis.com/v1/places:searchText') {
+        return new Response(
+          JSON.stringify({
+            places: [
+              {
+                id: 'ChIJ_chinas_lt',
+                displayName: { text: 'CHIÑAS Restaurante' },
+                formattedAddress: 'Francisco Alberto Camaño Deño 11, Las Terrenas 32000, Dominican Republic',
+                location: { latitude: 19.3124, longitude: -69.5418 },
+                internationalPhoneNumber: '+1 809-555-2211',
+                primaryType: 'restaurant',
+                types: ['restaurant', 'bar'],
+                googleMapsUri: 'https://maps.google.com/?cid=12345',
+                regularOpeningHours: {
+                  periods: [
+                    { open: { day: 2, hour: 12, minute: 0 }, close: { day: 2, hour: 22, minute: 30 } },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('api.openai.com')) {
+        return makeOpenAiSetupResponse({
+          name: 'CHIÑAS Restaurante',
+          businessType: 'restaurant_and_bar',
+          address: 'Francisco Alberto Camaño Deño 11, Las Terrenas 32000',
+          destination: 'Las Terrenas',
+          phone: '+1 809-555-2211',
+          googleBusinessLink: 'https://maps.google.com/?cid=12345',
+          conflictingFields: [],
+          additionalLocations: [],
+        });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    const req = new Request(`${STAGING_ORIGIN}/api/quick-setup/extract`, {
+      method: 'POST',
+      headers: { Origin: STAGING_ORIGIN, Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'multi_source',
+        googleMapsLinks: ['https://maps.app.goo.gl/96iWbWgaMy6pZCeK6'],
+        language: 'en',
+      }),
+    });
+    const res = await handleBusinessSetupExtraction(
+      req,
+      baseEnv({ GOOGLE_PLACES_API_KEY: 'test-places-key' }),
+      mockFetch as unknown as typeof fetch,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.details.name).toBe('CHIÑAS Restaurante');
+    expect(body.details.verifiedPin).toEqual({ lat: 19.3124, lng: -69.5418, source: 'google_places' });
+    expect(body.meta.googlePlacesUsed).toBe(true);
+    expect(body.meta.googlePlacesAttribution).toBe(true);
+    // Must NEVER fetch the www.google.com/maps/place HTML page!
+    expect(calledUrls.some((u) => u.startsWith('https://www.google.com/maps/place'))).toBe(false);
+  });
+
+  it('analyzes up to 5 relevant website pages in one combined AI call and extracts multi-location branches', async () => {
+    const homeHtml = `<html><head><title>Sol & Arena</title></head><body>
+      <nav>
+        <a href="/about">About Us</a>
+        <a href="/contact">Contact</a>
+        <a href="/locations">Locations</a>
+        <a href="/hours">Hours & Services</a>
+        <a href="/blog/summer-post">Blog</a>
+      </nav>
+      <h1>Sol & Arena Beach Club</h1><p>Welcome to our coastal venues in DR.</p>
+    </body></html>`;
+
+    const discovered = discoverRelevantSubpages(homeHtml, 'https://solyarena.do/');
+    expect(discovered.length).toBe(4);
+    expect(discovered.some((u) => u.includes('/locations'))).toBe(true);
+    expect(discovered.some((u) => u.includes('/contact'))).toBe(true);
+    expect(discovered.some((u) => u.includes('/about'))).toBe(true);
+    expect(discovered.some((u) => u.includes('/hours'))).toBe(true);
+    expect(discovered.some((u) => u.includes('/blog'))).toBe(false);
+
+    let openAiCalls = 0;
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/users/me')) {
+        return new Response(
+          JSON.stringify({ data: { id: 'u-web', email: 'owner@sol.do', status: 'active', provider_link: null } }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/robots.txt')) {
+        return new Response('', { status: 404 });
+      }
+      if (url === 'https://solyarena.do/') {
+        return new Response(homeHtml, { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      if (url.startsWith('https://solyarena.do/')) {
+        return new Response(
+          `<html><body><h1>${url}</h1><p>Branch 1: Las Terrenas. Branch 2: Cabarete Beachfront +1 809 555 8899.</p></body></html>`,
+          { status: 200, headers: { 'Content-Type': 'text/html' } },
+        );
+      }
+      if (url.includes('api.openai.com')) {
+        openAiCalls++;
+        return makeOpenAiSetupResponse({
+          name: 'Sol & Arena Las Terrenas',
+          website: 'https://solyarena.do/',
+          conflictingFields: [],
+          additionalLocations: [
+            {
+              name: 'Sol & Arena Cabarete',
+              address: 'Playa Cabarete Km 2',
+              destination: 'Cabarete',
+              phone: '+1 809 555 8899',
+              whatsapp: null,
+              openingHours: null,
+              googleMapsUrl: null,
+              source: 'website',
+            },
+          ],
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const req = new Request(`${STAGING_ORIGIN}/api/quick-setup/extract`, {
+      method: 'POST',
+      headers: { Origin: STAGING_ORIGIN, Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'multi_source', websiteUrl: 'https://solyarena.do', language: 'en' }),
+    });
+    const res = await handleBusinessSetupExtraction(req, baseEnv(), mockFetch as unknown as typeof fetch);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(openAiCalls).toBe(1);
+    expect(body.meta.pagesAnalyzed).toBe(5);
+    expect(body.details.additionalLocations.length).toBe(1);
+    expect(body.details.additionalLocations[0].name).toBe('Sol & Arena Cabarete');
+  });
+
+  it('combines multiple Google Maps links, social link (without scraping), and screenshot in one call, and handles social-only fallback at $0 cost', async () => {
+    const calledUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/users/me')) {
+        return new Response(
+          JSON.stringify({ data: { id: 'u-multi', email: 'multi@example.com', status: 'active', provider_link: null } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('api.openai.com')) {
+        return makeOpenAiSetupResponse({
+          name: 'Cafe Palma Las Terrenas',
+          instagram: '@cafepalma.dr',
+          conflictingFields: [
+            { field: 'phone', values: ['+1 809 555 0101', '+1 809 555 0202'], note: 'Maps vs screenshot' },
+          ],
+          additionalLocations: [],
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    // 1. Social link ONLY -> returns deterministic prefill with $0 AI cost and prompts screenshot upload
+    const socialOnlyReq = new Request(`${STAGING_ORIGIN}/api/quick-setup/extract`, {
+      method: 'POST',
+      headers: { Origin: STAGING_ORIGIN, Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'multi_source',
+        instagramUrl: 'https://instagram.com/cafepalma.dr',
+        language: 'en',
+      }),
+    });
+    const socialRes = await handleBusinessSetupExtraction(socialOnlyReq, baseEnv(), mockFetch as unknown as typeof fetch);
+    expect(socialRes.status).toBe(200);
+    const socialBody = (await socialRes.json()) as any;
+    expect(socialBody.meta.estimatedCostUsd).toBe(0);
+    expect(socialBody.details.instagram).toBe('https://instagram.com/cafepalma.dr');
+    expect(socialBody.meta.sourceSummaries[0].status).toBe('fallback_screenshot');
+    expect(calledUrls.some((u) => u.includes('instagram.com'))).toBe(false);
+
+    // 2. Combined: 2 Google Maps links + Instagram link + uploaded PNG screenshot
+    const pngBase64 = btoa(String.fromCharCode(...VALID_PNG));
+    const combinedReq = new Request(`${STAGING_ORIGIN}/api/quick-setup/extract`, {
+      method: 'POST',
+      headers: { Origin: STAGING_ORIGIN, Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'multi_source',
+        googleMapsLinks: [
+          'https://www.google.com/maps/place/Cafe+Palma+LT/@19.315,-69.542,17z',
+          'https://www.google.com/maps/place/Cafe+Palma+Cabarete/@19.751,-70.411,17z',
+        ],
+        instagramUrl: '@cafepalma.dr',
+        images: [{ kind: 'instagram_screenshot', mimeType: 'image/png', dataBase64: pngBase64, fileName: 'ig.png' }],
+        language: 'en',
+      }),
+    });
+    const combRes = await handleBusinessSetupExtraction(combinedReq, baseEnv(), mockFetch as unknown as typeof fetch);
+    expect(combRes.status).toBe(200);
+    const combBody = (await combRes.json()) as any;
+    expect(combBody.details.verifiedPin).toEqual({ lat: 19.315, lng: -69.542, source: 'google_maps_url' });
+    expect(combBody.details.conflictingFields.length).toBe(1);
+    expect(combBody.details.additionalLocations.length).toBe(1);
+    expect(combBody.details.additionalLocations[0].name).toBe('Cafe Palma Cabarete');
+    expect(combBody.details.additionalLocations[0].verifiedPin).toEqual({
+      lat: 19.751,
+      lng: -70.411,
+      source: 'google_maps_url',
+    });
+    expect(calledUrls.some((u) => u.includes('instagram.com'))).toBe(false);
   });
 });
