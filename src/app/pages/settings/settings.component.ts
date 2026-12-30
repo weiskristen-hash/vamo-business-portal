@@ -14,6 +14,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
+import { PwaService } from '../../core/services/pwa.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { VamoUser } from '../../core/models/user.model';
@@ -236,6 +237,63 @@ import { VamoUser } from '../../core/models/user.model';
               >
                 <span *ngIf="isSendingPasswordReset()" class="spinner-inline" aria-hidden="true"></span>
                 <span>{{ 'PORTAL.SETTINGS.PASSWORD_BUTTON' | translate }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ── 2b. Mobile App (PWA) Card ───────────────────────────────── -->
+        <section class="card settings-card" aria-labelledby="pwa-app-heading">
+          <div class="card-header pwa-settings-header">
+            <h2 id="pwa-app-heading" class="card-title">
+              {{ 'PORTAL.PWA.SETTINGS_CARD_TITLE' | translate }}
+            </h2>
+            <span *ngIf="pwaService.isStandalone()" class="badge badge-success">
+              {{ 'PORTAL.PWA.SETTINGS_INSTALLED_BADGE' | translate }}
+            </span>
+          </div>
+
+          <div class="card-body">
+            <p class="section-desc">
+              {{ (pwaService.isStandalone() ? 'PORTAL.PWA.SETTINGS_INSTALLED_DESC' : 'PORTAL.PWA.SETTINGS_INSTALL_DESC') | translate }}
+            </p>
+
+            <div
+              *ngIf="updateCheckedUpToDate()"
+              class="status-banner banner-success"
+              role="status"
+              aria-live="polite"
+            >
+              <span>{{ 'PORTAL.PWA.SETTINGS_UP_TO_DATE' | translate }}</span>
+            </div>
+
+            <div class="card-actions pwa-settings-actions">
+              <button
+                *ngIf="pwaService.canShowInstallOption()"
+                type="button"
+                class="btn btn-primary"
+                (click)="onInstallApp()"
+              >
+                {{ (pwaService.canPromptInstall() ? 'PORTAL.PWA.INSTALL_BTN' : 'PORTAL.PWA.INSTALL_HOW_BTN') | translate }}
+              </button>
+
+              <button
+                *ngIf="pwaService.updateAvailable()"
+                type="button"
+                class="btn btn-primary"
+                (click)="pwaService.applyUpdate()"
+              >
+                {{ 'PORTAL.PWA.UPDATE_BTN' | translate }}
+              </button>
+
+              <button
+                *ngIf="!pwaService.updateAvailable()"
+                type="button"
+                class="btn btn-secondary"
+                [disabled]="isCheckingUpdates()"
+                (click)="onCheckUpdates()"
+              >
+                {{ 'PORTAL.PWA.SETTINGS_CHECK_UPDATES' | translate }}
               </button>
             </div>
           </div>
@@ -717,6 +775,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
   private authService = inject(AuthService);
   private router = inject(Router);
   private i18n = inject(I18nService);
+  pwaService = inject(PwaService);
+
+  isCheckingUpdates = signal(false);
+  updateCheckedUpToDate = signal(false);
 
   @ViewChild('deleteInput') deleteInputRef?: ElementRef<HTMLInputElement>;
 
@@ -771,6 +833,23 @@ export class SettingsComponent implements OnInit, OnDestroy {
     }
     if (this.saveTimeoutTimer) {
       clearTimeout(this.saveTimeoutTimer);
+    }
+  }
+
+  async onInstallApp(): Promise<void> {
+    await this.pwaService.promptInstall();
+  }
+
+  async onCheckUpdates(): Promise<void> {
+    this.isCheckingUpdates.set(true);
+    this.updateCheckedUpToDate.set(false);
+    try {
+      await this.pwaService.checkForUpdates();
+      if (!this.pwaService.updateAvailable()) {
+        this.updateCheckedUpToDate.set(true);
+      }
+    } finally {
+      this.isCheckingUpdates.set(false);
     }
   }
 

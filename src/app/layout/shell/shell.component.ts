@@ -5,6 +5,7 @@ import { filter } from 'rxjs/operators';
 import { SidebarComponent } from '../sidebar/sidebar.component';
 import { TopbarComponent } from '../topbar/topbar.component';
 import { AuthService } from '../../core/services/auth.service';
+import { PwaService } from '../../core/services/pwa.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 
 @Component({
@@ -38,9 +39,205 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
 
         <main class="shell-content" role="main">
           <div class="content-wrapper">
+            <!-- Offline Notice -->
+            <div *ngIf="!pwaService.isOnline()" class="pwa-offline-banner" role="status" aria-live="polite">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+                <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
+                <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
+                <path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path>
+                <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                <line x1="12" y1="20" x2="12.01" y2="20"></line>
+              </svg>
+              <span>{{ 'PORTAL.PWA.OFFLINE_NOTICE' | translate }}</span>
+            </div>
+
+            <!-- Automatic App Update Banner -->
+            <div *ngIf="pwaService.updateAvailable()" class="pwa-update-banner" role="status" aria-live="polite">
+              <div class="pwa-banner-copy">
+                <strong>{{ 'PORTAL.PWA.UPDATE_TITLE' | translate }}</strong>
+                <span>{{ 'PORTAL.PWA.UPDATE_DESC' | translate }}</span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm pwa-update-btn"
+                [disabled]="pwaService.isUpdating()"
+                (click)="onApplyUpdate()"
+              >
+                {{ (pwaService.isUpdating() ? 'PORTAL.PWA.UPDATING' : 'PORTAL.PWA.UPDATE_BTN') | translate }}
+              </button>
+            </div>
+
+            <!-- Mobile-First Dismissible Install Prompt Banner -->
+            <div *ngIf="pwaService.shouldShowInstallBanner()" class="pwa-install-banner" role="region" [attr.aria-label]="'PORTAL.PWA.INSTALL_BANNER_TITLE' | translate">
+              <img src="/android-chrome-192x192.png" alt="VAMO Business" class="pwa-install-icon" width="40" height="40" />
+              <div class="pwa-banner-copy">
+                <strong>{{ 'PORTAL.PWA.INSTALL_BANNER_TITLE' | translate }}</strong>
+                <span>{{ (pwaService.platform() === 'ios' ? 'PORTAL.PWA.INSTALL_BANNER_DESC_IOS' : 'PORTAL.PWA.INSTALL_BANNER_DESC_ANDROID') | translate }}</span>
+              </div>
+              <div class="pwa-install-actions">
+                <button type="button" class="btn btn-primary btn-sm pwa-install-cta" (click)="onInstallApp()">
+                  {{ (pwaService.canPromptInstall() ? 'PORTAL.PWA.INSTALL_BTN' : 'PORTAL.PWA.INSTALL_HOW_BTN') | translate }}
+                </button>
+                <button
+                  type="button"
+                  class="pwa-dismiss-btn"
+                  (click)="onDismissInstallBanner()"
+                  [attr.aria-label]="'PORTAL.PWA.DISMISS_ARIA' | translate"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
             <router-outlet></router-outlet>
           </div>
         </main>
+
+        <!-- Mobile-First Bottom Navigation Bar (<= 768px only; desktop sidebar unchanged) -->
+        <nav class="pwa-bottom-nav" role="navigation" [attr.aria-label]="'PORTAL.PWA.NAV_ARIA' | translate">
+          <a
+            routerLink="/app/overview"
+            routerLinkActive="active"
+            [routerLinkActiveOptions]="{ exact: true }"
+            class="pwa-bottom-nav-item"
+          >
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7"></rect>
+              <rect x="14" y="3" width="7" height="7"></rect>
+              <rect x="14" y="14" width="7" height="7"></rect>
+              <rect x="3" y="14" width="7" height="7"></rect>
+            </svg>
+            <span>{{ 'PORTAL.SHELL.NAV_OVERVIEW' | translate }}</span>
+          </a>
+
+          <a
+            routerLink="/app/listings"
+            routerLinkActive="active"
+            [routerLinkActiveOptions]="{ exact: true }"
+            class="pwa-bottom-nav-item"
+          >
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <span>{{ 'PORTAL.SHELL.NAV_LISTINGS' | translate }}</span>
+          </a>
+
+          <a
+            routerLink="/app/listings/create"
+            routerLinkActive="active"
+            class="pwa-bottom-nav-item pwa-bottom-nav-item--create"
+          >
+            <span class="pwa-create-pill" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+            </span>
+            <span>{{ 'PORTAL.PWA.NAV_CREATE_SHORT' | translate }}</span>
+          </a>
+
+          <a
+            routerLink="/app/business"
+            routerLinkActive="active"
+            class="pwa-bottom-nav-item"
+          >
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+              <polyline points="9 22 9 12 15 12 15 22"></polyline>
+            </svg>
+            <span>{{ 'PORTAL.PWA.NAV_PROFILE_SHORT' | translate }}</span>
+          </a>
+
+          <button
+            type="button"
+            class="pwa-bottom-nav-item"
+            [class.active]="mobileNavOpen"
+            (click)="toggleMobileNav()"
+            [attr.aria-expanded]="mobileNavOpen"
+          >
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+            <span>{{ 'PORTAL.PWA.NAV_MORE' | translate }}</span>
+          </button>
+        </nav>
+      </div>
+
+      <!-- Platform-Aware Install Instructions Modal (iOS / Android / Desktop) -->
+      <div
+        class="pwa-guide-backdrop"
+        *ngIf="pwaService.showInstallGuide()"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pwa-guide-title"
+        (click)="onCloseInstallGuide()"
+      >
+        <div class="pwa-guide-modal" (click)="$event.stopPropagation()">
+          <div class="pwa-guide-header">
+            <img src="/android-chrome-192x192.png" alt="VAMO Business" class="pwa-guide-icon" width="52" height="52" />
+            <div>
+              <h2 id="pwa-guide-title" class="pwa-guide-title">{{ 'PORTAL.PWA.GUIDE_TITLE' | translate }}</h2>
+              <p class="pwa-guide-sub">{{ 'PORTAL.PWA.GUIDE_SUBTITLE' | translate }}</p>
+            </div>
+          </div>
+
+          <ol class="pwa-guide-steps" *ngIf="pwaService.platform() === 'ios'">
+            <li>
+              <span class="pwa-step-num">1</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_IOS_STEP_1' | translate }}</span>
+            </li>
+            <li>
+              <span class="pwa-step-num">2</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_IOS_STEP_2' | translate }}</span>
+            </li>
+            <li>
+              <span class="pwa-step-num">3</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_IOS_STEP_3' | translate }}</span>
+            </li>
+          </ol>
+
+          <ol class="pwa-guide-steps" *ngIf="pwaService.platform() === 'android'">
+            <li>
+              <span class="pwa-step-num">1</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_ANDROID_STEP_1' | translate }}</span>
+            </li>
+            <li>
+              <span class="pwa-step-num">2</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_ANDROID_STEP_2' | translate }}</span>
+            </li>
+            <li>
+              <span class="pwa-step-num">3</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_ANDROID_STEP_3' | translate }}</span>
+            </li>
+          </ol>
+
+          <ol class="pwa-guide-steps" *ngIf="pwaService.platform() === 'desktop'">
+            <li>
+              <span class="pwa-step-num">1</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_DESKTOP_STEP_1' | translate }}</span>
+            </li>
+            <li>
+              <span class="pwa-step-num">2</span>
+              <span>{{ 'PORTAL.PWA.GUIDE_DESKTOP_STEP_2' | translate }}</span>
+            </li>
+          </ol>
+
+          <div class="pwa-guide-actions">
+            <button type="button" class="btn btn-primary" (click)="onCloseInstallGuide()">
+              {{ 'PORTAL.PWA.GUIDE_CLOSE' | translate }}
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Predictable Session Expiry Warning Modal -->
@@ -83,12 +280,14 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
     :host {
       display: block;
       height: 100vh;
+      height: 100dvh;
       overflow: hidden;
     }
 
     .shell-container {
       display: flex;
       height: 100vh;
+      height: 100dvh;
       width: 100vw;
       background: var(--vamo-bg-base);
       overflow: hidden;
@@ -97,6 +296,7 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
     .shell-sidebar {
       width: var(--vamo-sidebar-width);
       height: 100vh;
+      height: 100dvh;
       flex-shrink: 0;
       z-index: 30;
     }
@@ -106,6 +306,7 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
       display: flex;
       flex-direction: column;
       height: 100vh;
+      height: 100dvh;
       overflow: hidden;
       min-width: 0;
     }
@@ -223,6 +424,7 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
 export class ShellComponent implements OnInit {
   private router = inject(Router);
   authService = inject(AuthService);
+  pwaService = inject(PwaService);
   private cdr = inject(ChangeDetectorRef);
 
   mobileNavOpen = false;
@@ -252,9 +454,34 @@ export class ShellComponent implements OnInit {
 
   @HostListener('window:keydown.escape')
   onEscape(): void {
+    if (this.pwaService.showInstallGuide()) {
+      this.pwaService.closeInstallGuide();
+      this.cdr.markForCheck();
+      return;
+    }
     if (this.mobileNavOpen) {
       this.closeMobileNav();
     }
+  }
+
+  async onInstallApp(): Promise<void> {
+    await this.pwaService.promptInstall();
+    this.cdr.markForCheck();
+  }
+
+  onDismissInstallBanner(): void {
+    this.pwaService.dismissInstallBanner();
+    this.cdr.markForCheck();
+  }
+
+  onCloseInstallGuide(): void {
+    this.pwaService.closeInstallGuide();
+    this.cdr.markForCheck();
+  }
+
+  onApplyUpdate(): void {
+    this.pwaService.applyUpdate();
+    this.cdr.markForCheck();
   }
 
   async onStaySignedIn(): Promise<void> {

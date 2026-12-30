@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessService } from '../../core/services/business.service';
+import { PwaService } from '../../core/services/pwa.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 
 interface NavItem {
@@ -81,6 +82,20 @@ interface NavSection {
             <div class="user-role">{{ user.provider_link?.name || user.email }}</div>
           </div>
         </div>
+
+        <button
+          *ngIf="pwaService.canShowInstallOption()"
+          type="button"
+          class="pwa-sidebar-install-btn"
+          (click)="onInstallApp()"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>{{ 'PORTAL.PWA.SIDEBAR_INSTALL_BTN' | translate }}</span>
+        </button>
 
         <button
           type="button"
@@ -363,6 +378,7 @@ interface NavSection {
 export class SidebarComponent {
   authService = inject(AuthService);
   businessService = inject(BusinessService);
+  pwaService = inject(PwaService);
 
   @Input() mobileOpen = false;
   @Output() close = new EventEmitter<void>();
@@ -433,6 +449,11 @@ export class SidebarComponent {
 
   closeNav(): void {
     this.close.emit();
+  }
+
+  onInstallApp(): void {
+    this.closeNav();
+    void this.pwaService.promptInstall();
   }
 
   onSignOut(): void {

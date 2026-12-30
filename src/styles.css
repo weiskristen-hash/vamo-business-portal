@@ -854,6 +854,409 @@ textarea:focus-visible {
     left: 50%;
     right: auto;
     transform: translateX(-50%);
-    bottom: max(14px, env(safe-area-inset-bottom));
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
   }
+}
+
+/* ==========================================================================
+   VAMO Business PWA — Mobile-First Navigation, Safe Areas, Keyboard & Install
+   ========================================================================== */
+
+:root {
+  --vamo-bottom-nav-height: 64px;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Safe-area support for iOS/Android notches & home indicators */
+.shell-sidebar .sidebar {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+app-topbar .topbar {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(28px, env(safe-area-inset-left, 0px));
+  padding-right: max(28px, env(safe-area-inset-right, 0px));
+  height: calc(var(--vamo-topbar-height) + env(safe-area-inset-top, 0px));
+}
+
+/* Sidebar Install App button */
+.pwa-sidebar-install-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  background: rgba(128, 112, 192, 0.22);
+  border: 1px solid rgba(128, 112, 192, 0.45);
+  border-radius: 8px;
+  color: #f8fafc;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.pwa-sidebar-install-btn:hover {
+  background: rgba(128, 112, 192, 0.34);
+  border-color: rgba(249, 60, 173, 0.55);
+}
+
+.pwa-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pwa-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Offline, Update, and Install Banners */
+.pwa-offline-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--vamo-radius-md);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #92400e;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pwa-update-banner,
+.pwa-install-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--vamo-radius-md);
+  background: #ffffff;
+  border: 1px solid var(--vamo-border);
+  box-shadow: var(--vamo-shadow-sm);
+}
+
+.pwa-update-banner {
+  border-color: rgba(10, 178, 220, 0.42);
+  background: linear-gradient(135deg, rgba(128, 112, 192, 0.08), rgba(10, 178, 220, 0.08));
+}
+
+.pwa-install-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--vamo-border);
+  flex-shrink: 0;
+  background: #ffffff;
+}
+
+.pwa-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pwa-banner-copy strong {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--vamo-text);
+  line-height: 1.25;
+}
+
+.pwa-banner-copy span {
+  font-size: 0.8rem;
+  color: var(--vamo-text-muted);
+  line-height: 1.35;
+}
+
+.pwa-install-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pwa-install-cta,
+.pwa-update-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 0.82rem;
+}
+
+.pwa-dismiss-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vamo-text-muted);
+  cursor: pointer;
+}
+
+.pwa-dismiss-btn:hover {
+  background: var(--vamo-surface-subtle);
+  color: var(--vamo-text);
+}
+
+/* Mobile Bottom Navigation Bar — strictly mobile only (<= 768px) */
+.pwa-bottom-nav {
+  display: none;
+}
+
+/* Install Instructions Modal */
+.pwa-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .pwa-guide-backdrop {
+    align-items: center;
+  }
+}
+
+.pwa-guide-modal {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border: 1px solid var(--vamo-border);
+  border-radius: 20px;
+  padding: 22px;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pwa-guide-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.pwa-guide-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  border: 1px solid var(--vamo-border);
+  flex-shrink: 0;
+}
+
+.pwa-guide-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--vamo-text);
+  margin: 0 0 3px;
+}
+
+.pwa-guide-sub {
+  font-size: 0.85rem;
+  color: var(--vamo-text-muted);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.pwa-guide-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+}
+
+.pwa-guide-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 0.9rem;
+  color: var(--vamo-text);
+  line-height: 1.45;
+}
+
+.pwa-step-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--vamo-purple-light);
+  color: var(--vamo-purple);
+  font-weight: 800;
+  font-size: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pwa-guide-actions {
+  display: flex;
+  justify-content: stretch;
+}
+
+.pwa-guide-actions .btn {
+  width: 100%;
+  min-height: 46px;
+}
+
+@media (max-width: 1023px) {
+  app-topbar .topbar {
+    padding-left: max(14px, env(safe-area-inset-left, 0px));
+    padding-right: max(14px, env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (max-width: 768px) {
+  /* Prevent iOS Safari auto-zoom on form field focus */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  select,
+  textarea,
+  .form-control,
+  .form-input,
+  .form-select,
+  .form-textarea {
+    font-size: 16px;
+  }
+
+  .btn {
+    min-height: 44px;
+  }
+
+  .btn-sm {
+    min-height: 38px;
+  }
+
+  .shell-content {
+    padding-bottom: calc(var(--vamo-bottom-nav-height) + 24px + env(safe-area-inset-bottom, 0px)) !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .editor-page--has-qp-nav {
+    padding-bottom: calc(var(--vamo-bottom-nav-height) + 104px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .pwa-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+    min-height: calc(var(--vamo-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+    padding: 6px max(6px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--vamo-border);
+    box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.06);
+  }
+
+  .pwa-bottom-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 48px;
+    padding: 4px 2px;
+    border: none;
+    background: transparent;
+    color: var(--vamo-text-muted);
+    text-decoration: none;
+    font-family: inherit;
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1.1;
+    cursor: pointer;
+    border-radius: 10px;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .pwa-bottom-nav-item span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pwa-bottom-nav-item.active {
+    color: var(--vamo-purple);
+    font-weight: 700;
+  }
+
+  .pwa-bottom-nav-item--create {
+    color: var(--vamo-pink);
+    font-weight: 700;
+  }
+
+  .pwa-create-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 28px;
+    border-radius: 999px;
+    background: var(--vamo-gradient-brand);
+    color: #ffffff;
+    box-shadow: 0 4px 10px rgba(249, 60, 173, 0.32);
+  }
+
+  .pwa-install-banner {
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+
+  .pwa-install-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .pwa-install-cta {
+    flex: 1;
+  }
+}
+
+/* Hide fixed bottom bars while virtual keyboard is open so form fields stay unobstructed */
+body.vamo-keyboard-open .pwa-bottom-nav,
+body.vamo-keyboard-open .qp-floating-nav {
+  display: none !important;
+}
+
+body.vamo-keyboard-open .shell-content {
+  padding-bottom: 24px !important;
 }
