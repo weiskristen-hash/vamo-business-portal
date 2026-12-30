@@ -439,6 +439,7 @@ export class AuthService implements OnDestroy {
     'role.name',
     'provider_link.id',
     'provider_link.name',
+    'provider_link.city',
     'provider_link.address',
     'provider_link.location',
     'provider_link.subscription_tier',
@@ -452,6 +453,13 @@ export class AuthService implements OnDestroy {
         fields: this.sessionFields as any,
       })
     );
+  }
+
+  /** Reloads the authenticated user (including active provider_link) and emits on user$. */
+  async reloadCurrentUser(): Promise<VamoUser> {
+    const user = await this.safeRequest(() => this.loadCurrentUser());
+    this.userSubject.next(user);
+    return user;
   }
 
   // ======================================================
@@ -499,6 +507,13 @@ export class AuthService implements OnDestroy {
   }
 
   async createProviderAndLink(data: Record<string, any>): Promise<VamoUser> {
+    const { user } = await this.createProviderAndLinkDetailed(data);
+    return user;
+  }
+
+  async createProviderAndLinkDetailed(
+    data: Record<string, any>,
+  ): Promise<{ user: VamoUser; createdProviderId: string | null }> {
     const payload = { ...data };
     delete payload['translations'];
     delete payload['translation_status'];
@@ -508,16 +523,24 @@ export class AuthService implements OnDestroy {
     const createdProvider = await this.safeRequest(() =>
       directusClient.request(createItem('providers', payload as any))
     );
+    const createdProviderId: string | null =
+      (createdProvider as any)?.id ? String((createdProvider as any).id) : null;
+
     let user = await this.loadCurrentUser();
-    if (!user?.provider_link?.id && (createdProvider as any)?.id) {
-      for (let attempt = 0; attempt < 3; attempt++) {
+    const isLinked = () =>
+      createdProviderId
+        ? user?.provider_link?.id === createdProviderId
+        : Boolean(user?.provider_link?.id);
+
+    if (!isLinked()) {
+      for (let attempt = 0; attempt < 6; attempt++) {
         await new Promise((res) => setTimeout(res, 350));
         user = await this.loadCurrentUser();
-        if (user?.provider_link?.id) break;
+        if (isLinked()) break;
       }
     }
     this.userSubject.next(user);
-    return user;
+    return { user, createdProviderId };
   }
 
   protected createIsolatedClient(storage: AuthenticationStorage) {

@@ -9,6 +9,8 @@ import {
 } from '../../shared/components/featured-package-checkout/featured-package-checkout.component';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessService } from '../../core/services/business.service';
+import { LocationsService } from '../../core/services/locations.service';
+import { Subscription } from 'rxjs';
 import { CustomerErrorService } from '../../core/services/customer-error.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
@@ -3713,7 +3715,11 @@ export class BillingComponent implements OnInit, OnDestroy {
     }
   }
 
+  private locationsService = inject(LocationsService, { optional: true });
+  private locationChangeSub?: Subscription;
+
   ngOnDestroy(): void {
+    this.locationChangeSub?.unsubscribe();
     this.stripeService.cleanup();
     if (typeof this.stripeService.cleanupCardSetup === 'function') {
       this.stripeService.cleanupCardSetup();
@@ -3733,6 +3739,15 @@ export class BillingComponent implements OnInit, OnDestroy {
   }
 
   async loadInitialData(): Promise<void> {
+    if (!this.locationChangeSub && this.locationsService?.locationChanged$) {
+      this.locationChangeSub = this.locationsService.locationChanged$.subscribe(() => {
+        void this.loadFeaturedPackageData();
+        const sub = this.subscription();
+        if (sub) {
+          void this.loadPostUsage(sub);
+        }
+      });
+    }
     this.isLoading.set(true);
     this.clearError();
     try {
@@ -3952,12 +3967,29 @@ export class BillingComponent implements OnInit, OnDestroy {
     const tier = this.stripeService.tierFromProductName(sub.plan.productName) ?? 'starter';
     const fallbackBase = tier === 'advanced' ? 8 : tier === 'basic' ? 4 : 1;
     const baseLimit = typeof configuredBase === 'number' && configuredBase >= 0 ? configuredBase : fallbackBase;
-    const extra = await this.stripeService.getExtraPosts().catch(() => 0);
+
+    let extra = 0;
+    let quotaProviderIds: string[] = [];
+    if (typeof (this.stripeService as any).getQuotaScope === 'function') {
+      const scope = await this.stripeService.getQuotaScope().catch(() => ({ extraPosts: 0, providerIds: [] as string[] }));
+      extra = scope.extraPosts;
+      quotaProviderIds = scope.providerIds;
+    } else if (typeof (this.stripeService as any).getExtraPosts === 'function') {
+      extra = await this.stripeService.getExtraPosts().catch(() => 0);
+    }
+
     this.basePostLimit.set(baseLimit);
     this.extraPosts.set(extra);
     this.postLimit.set(baseLimit + extra);
 
-    if (providerId) {
+    const targetIds = Array.from(
+      new Set([
+        ...quotaProviderIds.filter((id) => typeof id === 'string' && id.trim().length > 0),
+        ...(providerId ? [providerId] : []),
+      ]),
+    );
+
+    if (targetIds.length > 0) {
       const periodEndSec =
         typeof sub.currentPeriodEnd === 'number' && Number.isFinite(sub.currentPeriodEnd) && sub.currentPeriodEnd > 0
           ? sub.currentPeriodEnd
@@ -3965,9 +3997,10 @@ export class BillingComponent implements OnInit, OnDestroy {
       const periodStart = new Date((periodEndSec - 32 * 24 * 3600) * 1000).toISOString();
       try {
         if (typeof (this.businessService as any).getPublishedPostCount === 'function') {
-          const used = await this.businessService.getPublishedPostCount(providerId, periodStart);
+          const queryTarget = targetIds.length > 1 ? targetIds : targetIds[0];
+          const used = await this.businessService.getPublishedPostCount(queryTarget, periodStart);
           this.postsUsed.set(used);
-        } else {
+        } else if (providerId) {
           const events = await this.businessService.getEventsForProvider(providerId);
           const publishedCount = events.filter(
             (e: any) => e.status === 'published' && (!e.date_updated || e.date_updated >= periodStart),

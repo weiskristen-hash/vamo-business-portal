@@ -5254,12 +5254,40 @@ export class StripeService {
     await this.flowPost(flowId, { tier });
   }
 
+  /**
+   * Calls Directus Flow "Provider - Get Quota" (d89e5fbc-f47d-4927-a1ba-838a7f2d35a5).
+   * Returns aggregated extra_posts and all owned provider_ids sharing this login's quota.
+   * Throws on flow failure or invalid payload so callers fail safely instead of bypassing quota.
+   */
+  async getQuotaScope(): Promise<{ extraPosts: number; providerIds: string[] }> {
+    const flowId = runtimeConfig.providerGetQuotaFlow;
+    if (!flowId) {
+      throw new Error('Quota verification flow is not configured.');
+    }
+    const res = await this.flowPost(flowId, {});
+    if (!res || typeof res !== 'object') {
+      throw new Error('Quota scope could not be verified.');
+    }
+    const rawExtra = res.extra_posts ?? 0;
+    const extraPosts = Number(rawExtra);
+    if (!Number.isInteger(extraPosts) || extraPosts < 0) {
+      throw new Error('Additional post quota could not be verified.');
+    }
+    const rawIds: string[] = Array.isArray(res.provider_ids)
+      ? res.provider_ids
+          .filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id: string) => id.trim())
+      : [];
+    const providerIds: string[] = Array.from(new Set<string>(rawIds));
+    return { extraPosts, providerIds };
+  }
+
   async getExtraPosts(): Promise<number> {
     const flowId = runtimeConfig.providerGetQuotaFlow;
     if (!flowId) return 0;
     try {
-      const res = await this.flowPost(flowId, {});
-      return res?.extra_posts ?? 0;
+      const scope = await this.getQuotaScope();
+      return scope.extraPosts;
     } catch {
       return 0;
     }

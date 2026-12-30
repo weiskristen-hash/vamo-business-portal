@@ -1173,6 +1173,8 @@ export class ListingsComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly stripeService = inject(StripeService);
   featuredPackageEnabled = false;
+  private loadedProviderId: string | null = null;
+  private eventsLoadSeq = 0;
 
   ngOnInit(): void {
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
@@ -1180,6 +1182,19 @@ export class ListingsComponent implements OnInit {
       this.statusFilter = status === 'draft' || status === 'past' ? status : 'active';
       this.applyFilters();
     });
+    if (this.authService?.user$ && typeof this.authService.user$.subscribe === 'function') {
+      this.authService.user$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((user) => {
+        const nextProviderId = user?.provider_link?.id ?? null;
+        if (nextProviderId && this.loadedProviderId && nextProviderId !== this.loadedProviderId) {
+          this.events = [];
+          this.filteredEvents = [];
+          this.actionSuccessMessage = null;
+          this.deletingEvent = null;
+          this.error = null;
+          void this.loadEvents();
+        }
+      });
+    }
     this.loadEvents();
     if (typeof this.stripeService?.getFeaturedPackageEnabled === 'function') {
       void this.stripeService.getFeaturedPackageEnabled().then((enabled) => {
@@ -1197,13 +1212,15 @@ export class ListingsComponent implements OnInit {
   }
 
   async loadEvents(): Promise<void> {
+    const seq = ++this.eventsLoadSeq;
     this.loading = true;
     this.error = null;
     this.cdr.markForCheck();
 
     try {
       const user = this.authService.currentUser;
-      const providerId = user?.provider_link?.id;
+      const providerId = user?.provider_link?.id ?? null;
+      this.loadedProviderId = providerId;
 
       if (!providerId) {
         this.error = this.i18n.t('PORTAL.ERRORS.NO_BUSINESS');
@@ -1213,14 +1230,19 @@ export class ListingsComponent implements OnInit {
         return;
       }
 
-      this.events = await this.businessService.getEventsForProvider(providerId);
+      const loaded = await this.businessService.getEventsForProvider(providerId);
+      if (seq !== this.eventsLoadSeq) return;
+      this.events = loaded;
       this.updateStats();
       this.applyFilters();
     } catch (err: any) {
+      if (seq !== this.eventsLoadSeq) return;
       this.error = this.customerErrorService.toCustomerMessage(err, 'load');
     } finally {
-      this.loading = false;
-      this.cdr.markForCheck();
+      if (seq === this.eventsLoadSeq) {
+        this.loading = false;
+        this.cdr.markForCheck();
+      }
     }
   }
 
@@ -1439,16 +1461,28 @@ export class ListingsComponent implements OnInit {
     this.cdr.markForCheck();
 
     try {
-      const user = this.authService.currentUser;
-      const access = await this.publishingAccess.check(user?.email || '', user?.provider_link?.id || '');
-      if (!access.allowed) {
-        await this.router.navigate(['/app/billing'], { queryParams: { returnEventId: event.id, reason: access.reason } });
-        return;
+      const runPublish = async () => {
+        const user = this.authService.currentUser;
+        const activeProviderId = user?.provider_link?.id || '';
+        const access = await this.publishingAccess.check(user?.email || '', activeProviderId);
+        if (!access.allowed) {
+          if (access.reason === 'manager_restricted') {
+            this.error = this.i18n.t('PORTAL.LOCATIONS.MANAGER_NO_PUBLISH');
+            return;
+          }
+          await this.router.navigate(['/app/billing'], { queryParams: { returnEventId: event.id, reason: access.reason } });
+          return;
+        }
+        const expires = access.usesAddonSlot ? new Date(Date.now() + 30 * 86400000).toISOString() : null;
+        await this.businessService.publishEvent(event.id, expires);
+        this.actionSuccessMessage = this.i18n.t('PORTAL.LISTINGS.TOAST_PUBLISHED', { name: event.name });
+        await this.loadEvents();
+      };
+      if (typeof (this.publishingAccess as any).runSerializedPublish === 'function') {
+        await this.publishingAccess.runSerializedPublish(runPublish);
+      } else {
+        await runPublish();
       }
-      const expires = access.usesAddonSlot ? new Date(Date.now() + 30 * 86400000).toISOString() : null;
-      await this.businessService.publishEvent(event.id, expires);
-      this.actionSuccessMessage = this.i18n.t('PORTAL.LISTINGS.TOAST_PUBLISHED', { name: event.name });
-      await this.loadEvents();
     } catch (err: any) {
       this.error = this.customerErrorService.toCustomerMessage(err, 'save');
     } finally {

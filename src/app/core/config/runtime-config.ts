@@ -24,6 +24,8 @@ export interface RuntimeConfig {
   stripeGetBillingHistoryFlow: string;
   setProviderTierFlow: string;
   providerGetQuotaFlow: string;
+  providerListLocationsFlow: string;
+  providerSwitchLocationFlow: string;
   stripeGetAddonPricesFlow: string;
   stripeCreateAddonPaymentFlow: string;
   stripeApplyAddonFlow: string;
@@ -166,6 +168,10 @@ export function buildInitialConfig(overrides: Record<string, any> = {}): Runtime
       overrides['stripeGetBillingHistoryFlow'] || environment.STRIPE_GET_BILLING_HISTORY_FLOW || '',
     setProviderTierFlow: overrides['setProviderTierFlow'] || environment.SET_PROVIDER_TIER_FLOW || '',
     providerGetQuotaFlow: overrides['providerGetQuotaFlow'] || environment.PROVIDER_GET_QUOTA_FLOW || '',
+    providerListLocationsFlow:
+      overrides['providerListLocationsFlow'] || (environment as any).PROVIDER_LIST_LOCATIONS_FLOW || '',
+    providerSwitchLocationFlow:
+      overrides['providerSwitchLocationFlow'] || (environment as any).PROVIDER_SWITCH_LOCATION_FLOW || '',
     stripeGetAddonPricesFlow:
       overrides['stripeGetAddonPricesFlow'] || (environment as any).STRIPE_GET_ADDON_PRICES_FLOW || '',
     stripeCreateAddonPaymentFlow:
@@ -312,6 +318,12 @@ export const runtimeConfig = {
   },
   get providerGetQuotaFlow(): string {
     return currentConfig.providerGetQuotaFlow;
+  },
+  get providerListLocationsFlow(): string {
+    return currentConfig.providerListLocationsFlow;
+  },
+  get providerSwitchLocationFlow(): string {
+    return currentConfig.providerSwitchLocationFlow;
   },
   get stripeGetAddonPricesFlow(): string {
     return currentConfig.stripeGetAddonPricesFlow;

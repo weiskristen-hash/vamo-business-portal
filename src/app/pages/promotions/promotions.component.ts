@@ -1698,7 +1698,22 @@ export class PromotionsComponent implements OnInit, OnDestroy {
     });
   });
 
+  private userSub?: Subscription;
+  private loadedProviderId: string | null = null;
+  private promotionsLoadSeq = 0;
+
   ngOnInit(): void {
+    if (this.authService?.user$ && typeof this.authService.user$.subscribe === 'function') {
+      this.userSub = this.authService.user$.subscribe((user) => {
+        const nextProviderId = user?.provider_link?.id ?? null;
+        if (nextProviderId && this.loadedProviderId && nextProviderId !== this.loadedProviderId) {
+          this.selectedEventId.set(null);
+          this.events.set([]);
+          this.cleanupStripe();
+          void this.loadData();
+        }
+      });
+    }
     void this.loadData();
     this.routeSub = this.route.queryParamMap.subscribe((params) => {
       const qEventId = params.get('eventId');
@@ -1714,16 +1729,19 @@ export class PromotionsComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.userSub?.unsubscribe();
     this.routeSub?.unsubscribe();
     this.cleanupStripe();
   }
 
   async loadData(): Promise<void> {
+    const seq = ++this.promotionsLoadSeq;
     this.isLoading.set(true);
     this.errorDescriptor.set(null);
 
     const user = this.authService.currentUser;
-    const providerId = user?.provider_link?.id;
+    const providerId = user?.provider_link?.id ?? null;
+    this.loadedProviderId = providerId;
 
     try {
       const [events, prices, methods] = await Promise.all([
@@ -1731,6 +1749,7 @@ export class PromotionsComponent implements OnInit, OnDestroy {
         this.stripeService.getAddonPrices().catch(() => []),
         this.stripeService.getSavedPaymentMethods().catch(() => []),
       ]);
+      if (seq !== this.promotionsLoadSeq) return;
 
       this.events.set(events);
       this.addonPrices.set(prices);

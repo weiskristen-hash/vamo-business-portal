@@ -1,11 +1,14 @@
-import { Component, HostListener, OnInit, inject, ChangeDetectorRef } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NavigationEnd, Router, RouterModule } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { filter } from 'rxjs/operators';
 import { SidebarComponent } from '../sidebar/sidebar.component';
 import { TopbarComponent } from '../topbar/topbar.component';
 import { AuthService } from '../../core/services/auth.service';
 import { PwaService } from '../../core/services/pwa.service';
+import { LocationsService } from '../../core/services/locations.service';
+import { I18nService } from '../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 
 @Component({
@@ -92,6 +95,18 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
                   </svg>
                 </button>
               </div>
+            </div>
+
+            <!-- Location Switch Toast -->
+            <div
+              *ngIf="locationToastMessage"
+              class="loc-switch-toast"
+              [class.loc-switch-toast--error]="locationToastIsError"
+              role="status"
+              aria-live="polite"
+            >
+              <span>{{ locationToastMessage }}</span>
+              <button type="button" class="pwa-dismiss-btn" (click)="locationToastMessage = null" aria-label="Dismiss">✕</button>
             </div>
 
             <router-outlet></router-outlet>
@@ -235,6 +250,41 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
           <div class="pwa-guide-actions">
             <button type="button" class="btn btn-primary" (click)="onCloseInstallGuide()">
               {{ 'PORTAL.PWA.GUIDE_CLOSE' | translate }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Unsaved Work Location Switch Confirmation Modal -->
+      <div
+        class="session-warning-backdrop"
+        *ngIf="locationsService.pendingSwitchConfirm() as targetLoc"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="loc-switch-confirm-title"
+      >
+        <div class="session-warning-modal">
+          <div class="session-warning-icon" aria-hidden="true">📍</div>
+          <h2 id="loc-switch-confirm-title" class="session-warning-title">
+            {{ 'PORTAL.LOCATIONS.SWITCH_CONFIRM_TITLE' | translate }}
+          </h2>
+          <p class="session-warning-msg">
+            {{ 'PORTAL.LOCATIONS.SWITCH_CONFIRM_MSG' | translate: { name: targetLoc.name || ('PORTAL.SHELL.DEFAULT_BUSINESS_NAME' | translate) } }}
+          </p>
+          <div class="session-warning-actions">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              (click)="locationsService.confirmPendingSwitch(false)"
+            >
+              {{ 'COMMON.KEEP_EDITING' | translate }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              (click)="locationsService.confirmPendingSwitch(true)"
+            >
+              {{ 'PORTAL.LOCATIONS.SWITCH_CONFIRM_BTN' | translate }}
             </button>
           </div>
         </div>
@@ -421,25 +471,70 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
     }
   `],
 })
-export class ShellComponent implements OnInit {
+export class ShellComponent implements OnInit, OnDestroy {
   private router = inject(Router);
   authService = inject(AuthService);
   pwaService = inject(PwaService);
+  locationsService = inject(LocationsService);
+  private i18n = inject(I18nService);
   private cdr = inject(ChangeDetectorRef);
 
   mobileNavOpen = false;
   pageTitle = 'PORTAL.SHELL.NAV_OVERVIEW';
+  locationToastMessage: string | null = null;
+  locationToastIsError = false;
+  private locationToastTimer: ReturnType<typeof setTimeout> | null = null;
+  private subs = new Subscription();
 
   ngOnInit(): void {
     this.updatePageTitle(this.router.url);
 
-    this.router.events
-      .pipe(filter((event): event is NavigationEnd => event instanceof NavigationEnd))
-      .subscribe((event) => {
-        this.updatePageTitle(event.urlAfterRedirects);
-        this.mobileNavOpen = false;
-        this.cdr.markForCheck();
-      });
+    this.subs.add(
+      this.router.events
+        .pipe(filter((event): event is NavigationEnd => event instanceof NavigationEnd))
+        .subscribe((event) => {
+          this.updatePageTitle(event.urlAfterRedirects);
+          this.mobileNavOpen = false;
+          this.cdr.markForCheck();
+        }),
+    );
+
+    if (this.locationsService?.locationChanged$) {
+      this.subs.add(
+        this.locationsService.locationChanged$.subscribe((ev) => {
+          if (ev.source === 'local' || ev.source === 'remote_tab') {
+            const activeName =
+              this.authService.currentUser?.provider_link?.name ||
+              this.locationsService.activeLocation()?.name ||
+              '';
+            const key =
+              ev.source === 'remote_tab'
+                ? 'PORTAL.LOCATIONS.SYNCED_OTHER_TAB'
+                : 'PORTAL.LOCATIONS.SWITCHED_TO';
+            this.showLocationToast(this.i18n.t(key, { name: activeName }), false);
+          }
+        }),
+      );
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+    if (this.locationToastTimer) {
+      clearTimeout(this.locationToastTimer);
+      this.locationToastTimer = null;
+    }
+  }
+
+  private showLocationToast(message: string, isError: boolean): void {
+    this.locationToastMessage = message;
+    this.locationToastIsError = isError;
+    if (this.locationToastTimer) clearTimeout(this.locationToastTimer);
+    this.locationToastTimer = setTimeout(() => {
+      this.locationToastMessage = null;
+      this.cdr.markForCheck();
+    }, 4000);
+    this.cdr.markForCheck();
   }
 
   toggleMobileNav(): void {
@@ -454,6 +549,11 @@ export class ShellComponent implements OnInit {
 
   @HostListener('window:keydown.escape')
   onEscape(): void {
+    if (this.locationsService.pendingSwitchConfirm()) {
+      this.locationsService.confirmPendingSwitch(false);
+      this.cdr.markForCheck();
+      return;
+    }
     if (this.pwaService.showInstallGuide()) {
       this.pwaService.closeInstallGuide();
       this.cdr.markForCheck();
@@ -503,6 +603,7 @@ export class ShellComponent implements OnInit {
     else if (cleanUrl.includes('/app/promotions')) this.pageTitle = 'PORTAL.SHELL.NAV_PROMOTIONS';
     else if (cleanUrl.includes('/app/insights')) this.pageTitle = 'PORTAL.SHELL.NAV_INSIGHTS';
     else if (cleanUrl.includes('/app/billing')) this.pageTitle = 'PORTAL.SHELL.NAV_BILLING';
+    else if (cleanUrl.includes('/app/locations/add')) this.pageTitle = 'PORTAL.LOCATIONS.ADD_TITLE';
     else if (cleanUrl.includes('/app/settings')) this.pageTitle = 'PORTAL.SHELL.NAV_SETTINGS';
     else this.pageTitle = 'PORTAL.SHELL.TITLE_DEFAULT';
     this.cdr.markForCheck();
