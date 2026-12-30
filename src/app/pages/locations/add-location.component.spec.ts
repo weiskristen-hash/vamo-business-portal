@@ -126,4 +126,42 @@ describe('AddLocationComponent', () => {
     expect(component.canAdd()).toBe(false);
     expect(fixture.nativeElement.querySelector('form')).toBeFalsy();
   });
+
+  it('never silently inherits Google Maps link or address in Copy mode, supports identical brand names at distinct addresses, and provides independent Quick Setup mode', async () => {
+    // Copy mode never inherits google_business_link or address
+    expect(component.googleMapsLink).toBe('');
+    expect(component.address).toBe('');
+    expect(component.location).toBeNull();
+
+    // Identical brand name "Mosquito · Las Terrenas" IS allowed when given a distinct address, unique pin, and different Instagram/hours
+    component.name = 'Mosquito · Las Terrenas';
+    component.address = 'Playa Bonita 88, Las Terrenas';
+    component.setPin(19.325, -69.575);
+    component.instagram = '@mosquito.playabonita';
+    component.copyOpeningTimes = false;
+    component.customOpeningHours[0].opens_at = '16:00';
+    component.customOpeningHours[0].closes_at = '01:00';
+
+    expect(component.samePhysicalLocationAsSource()).toBe(false);
+    expect(component.sameBrandDistinctAddress()).toBe(true);
+    expect(component.nameTaken()).toBe(false);
+    expect(component.isValid()).toBe(true);
+
+    const copyPayload = component.buildCreatePayload();
+    expect(copyPayload?.['google_business_link']).toBeUndefined();
+    expect(copyPayload?.['instagram']).toBe('@mosquito.playabonita');
+    expect(copyPayload?.['opening_times'][0].opens_at).toBe('16:00');
+
+    // Exact same physical pin as source is blocked
+    component.setPin(19.3175, -69.5422);
+    expect(component.samePhysicalLocationAsSource()).toBe(true);
+    expect(component.isValid()).toBe(false);
+
+    // Switching to Quick Setup mode starts a 100% independent profile without inheriting parent socials/logo
+    component.setCreationMode('quick-setup');
+    expect(component.instagram).toBe('');
+    expect(component.website).toBe('');
+    expect(component.inheritSourceLogo).toBe(false);
+    expect(component.googleMapsLink).toBe('');
+  });
 });

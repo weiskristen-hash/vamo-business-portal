@@ -190,6 +190,7 @@ export interface EditorGalleryItem {
                 <div class="post-for-meta">
                   <span class="post-for-eyebrow">{{ 'PORTAL.LOCATIONS.POST_FOR' | translate }}</span>
                   <strong class="post-for-name">{{ providerName }}</strong>
+                  <span *ngIf="providerAddress" class="post-for-address" data-testid="post-for-address">{{ providerAddress }}</span>
                 </div>
               </div>
               <span
@@ -3073,10 +3074,11 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   private locationChangeSub?: Subscription;
   activeProviderId: string | null = null;
   providerLogoUrl: string | null = null;
-  postForConfirmed = false;
+  /** Defaults to true so the active business location is selected automatically on new posts. */
+  postForConfirmed = true;
   switchingPostFor = false;
   private readonly editorSwitchGuard: UnsavedLocationSwitchGuard = {
-    hasUnsavedWork: () => this.isDirty && !this.submitting,
+    hasUnsavedWork: () => (this.isDirty || Boolean(this.eventId)) && !this.submitting,
   };
 
   get availableLocations(): BusinessLocation[] {

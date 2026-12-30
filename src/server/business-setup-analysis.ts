@@ -6,6 +6,7 @@ import {
 } from '../app/core/quick-post/flyer-contract';
 import {
   DiscoveredBusinessLocation,
+  MAX_SETUP_LOCATIONS,
   MultiSourceImagePayload,
   QuickSetupSourceKind,
   QuickSetupSourceSummary,
@@ -14,6 +15,7 @@ import {
   SETUP_FIELD_KEYS,
   SetupBusinessType,
   VerifiedSetupPin,
+  areSamePhysicalLocation,
   cleanSocialHandleOrUrl,
   normalizeBusinessSetupDetails,
   normalizeOpeningHours,
@@ -33,6 +35,11 @@ export interface BusinessSetupEnv {
   QUICK_POST_OPENAI_KEY?: string;
   QUICK_POST_MODEL?: string;
   GOOGLE_PLACES_API_KEY?: string;
+  /**
+   * Explicit compliance gate: Google Places API stays disabled until storage,
+   * attribution, and AI-use compliance are explicitly verified ('true').
+   */
+  GOOGLE_PLACES_COMPLIANCE_VERIFIED?: string;
   QUICK_SETUP_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   QUICK_POST_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
@@ -43,7 +50,8 @@ const MAX_WEBSITE_BYTES = 512 * 1024;
 const MAX_WEBSITE_TEXT_CHARS = 18000;
 const MAX_WEBSITE_PAGES = 5;
 const MAX_REDIRECTS = 3;
-const MAX_MAPS_LINKS = 5;
+const MAX_MAPS_LINKS = MAX_SETUP_LOCATIONS;
+const GOOGLE_MAPS_BATCH_SIZE = 5;
 const MAX_MULTI_IMAGES = 4;
 
 const nullable = (type: string) => ({ type: [type, 'null'] });
@@ -69,6 +77,10 @@ const additionalLocationSchema = {
     destination: nullable('string'),
     phone: nullable('string'),
     whatsapp: nullable('string'),
+    email: nullable('string'),
+    website: nullable('string'),
+    instagram: nullable('string'),
+    facebook: nullable('string'),
     openingHours: {
       type: ['array', 'null'],
       items: openingHourSchema,
@@ -76,7 +88,20 @@ const additionalLocationSchema = {
     googleMapsUrl: nullable('string'),
     source: { type: 'string', enum: ['google_maps', 'website', 'combined'] },
   },
-  required: ['name', 'address', 'destination', 'phone', 'whatsapp', 'openingHours', 'googleMapsUrl', 'source'],
+  required: [
+    'name',
+    'address',
+    'destination',
+    'phone',
+    'whatsapp',
+    'email',
+    'website',
+    'instagram',
+    'facebook',
+    'openingHours',
+    'googleMapsUrl',
+    'source',
+  ],
 };
 
 const conflictSchema = {
@@ -744,9 +769,10 @@ export async function resolveGoogleMapsSource(
     usedPlacesApi: false,
   };
 
-  // Official Google Places API (New) lookup when API key is configured
+  // Official Google Places API (New) lookup — strictly gated behind explicit compliance verification
   const apiKey = (env.GOOGLE_PLACES_API_KEY || '').trim();
-  if (apiKey && parsed.placeQuery) {
+  const placesComplianceVerified = env.GOOGLE_PLACES_COMPLIANCE_VERIFIED === 'true';
+  if (placesComplianceVerified && apiKey && parsed.placeQuery) {
     try {
       const placesRes = await fetchFn('https://places.googleapis.com/v1/places:searchText', {
         method: 'POST',
@@ -952,10 +978,13 @@ export async function handleBusinessSetupExtraction(
           }
         }
 
-        // 1. Resolve Google Maps links (redirect header + optional official Google Places API)
-        const mapsResults = await Promise.all(
-          rawMapsLinks.map((link) => resolveGoogleMapsSource(link, env, fetchFn)),
-        );
+        // 1. Resolve Google Maps links in bounded sequential batches (supports 20+ locations safely!)
+        const mapsResults: Array<Awaited<ReturnType<typeof resolveGoogleMapsSource>>> = [];
+        for (let offset = 0; offset < rawMapsLinks.length; offset += GOOGLE_MAPS_BATCH_SIZE) {
+          const batch = rawMapsLinks.slice(offset, offset + GOOGLE_MAPS_BATCH_SIZE);
+          const batchRes = await Promise.all(batch.map((link) => resolveGoogleMapsSource(link, env, fetchFn)));
+          mapsResults.push(...batchRes);
+        }
         for (let i = 0; i < mapsResults.length; i++) {
           const res = mapsResults[i];
           if (res.ok) {
@@ -1231,7 +1260,7 @@ export async function handleBusinessSetupExtraction(
       body: JSON.stringify({
         model: env.QUICK_POST_MODEL,
         store: false,
-        max_output_tokens: 2000,
+        max_output_tokens: 3200,
         instructions: SETUP_INSTRUCTIONS,
         input: [{ role: 'user', content: userContent }],
         text: { format: { type: 'json_schema', name: 'vamo_business_setup', strict: true, schema: setupSchema } },
@@ -1270,42 +1299,57 @@ export async function handleBusinessSetupExtraction(
       if (!parsed.openingHours && primaryPlace.openingHours) parsed.openingHours = primaryPlace.openingHours;
       if (primaryPlace.verifiedPin) parsed.verifiedPin = primaryPlace.verifiedPin;
 
-      // Ensure every additional Google Maps link (#2..5) is included with its deterministic verifiedPin
-      const mergedExtras: DiscoveredBusinessLocation[] = [...parsed.additionalLocations];
+      // Ensure every additional Google Maps link (#2..25) is included with its deterministic verifiedPin
+      // Deduplicate strictly by verified physical identity (URL/ID, <=75m pin, or address+destination) — NEVER by brand name alone!
+      const primaryRef = {
+        name: parsed.name || primaryPlace.name,
+        address: parsed.address || primaryPlace.address,
+        destination: parsed.destination || primaryPlace.destination,
+        googleMapsUrl: parsed.googleBusinessLink || primaryPlace.canonicalUrl,
+        verifiedPin: parsed.verifiedPin || primaryPlace.verifiedPin,
+      };
+      const mergedExtras: DiscoveredBusinessLocation[] = parsed.additionalLocations.filter(
+        (loc) => !areSamePhysicalLocation(primaryRef, loc),
+      );
+
       for (const extraPlace of resolvedPlaces.slice(1)) {
         const extraName = extraPlace.name || parsed.name || 'Additional Location';
-        const matchIdx = mergedExtras.findIndex(
-          (loc) =>
-            (loc.googleMapsUrl && loc.googleMapsUrl === extraPlace.canonicalUrl) ||
-            (loc.address &&
-              extraPlace.address &&
-              loc.address.toLowerCase().includes(extraPlace.address.toLowerCase().slice(0, 14))) ||
-            loc.name.toLowerCase() === extraName.toLowerCase(),
-        );
+        const extraCandidate: DiscoveredBusinessLocation = {
+          name: extraName,
+          address: extraPlace.address,
+          destination: extraPlace.destination,
+          phone: extraPlace.phone,
+          whatsapp: null,
+          email: null,
+          website: extraPlace.website,
+          instagram: null,
+          facebook: null,
+          openingHours: extraPlace.openingHours,
+          googleMapsUrl: extraPlace.canonicalUrl,
+          verifiedPin: extraPlace.verifiedPin,
+          source: 'google_maps',
+        };
+        if (areSamePhysicalLocation(primaryRef, extraCandidate)) {
+          continue;
+        }
+        const matchIdx = mergedExtras.findIndex((loc) => areSamePhysicalLocation(loc, extraCandidate));
         if (matchIdx >= 0) {
           mergedExtras[matchIdx] = {
             ...mergedExtras[matchIdx],
-            googleMapsUrl: mergedExtras[matchIdx].googleMapsUrl || extraPlace.canonicalUrl,
-            verifiedPin: extraPlace.verifiedPin || mergedExtras[matchIdx].verifiedPin,
-            phone: mergedExtras[matchIdx].phone || extraPlace.phone,
-            openingHours: mergedExtras[matchIdx].openingHours || extraPlace.openingHours,
+            address: mergedExtras[matchIdx].address || extraCandidate.address,
+            destination: mergedExtras[matchIdx].destination || extraCandidate.destination,
+            googleMapsUrl: mergedExtras[matchIdx].googleMapsUrl || extraCandidate.googleMapsUrl,
+            verifiedPin: extraCandidate.verifiedPin || mergedExtras[matchIdx].verifiedPin,
+            phone: mergedExtras[matchIdx].phone || extraCandidate.phone,
+            website: mergedExtras[matchIdx].website || extraCandidate.website,
+            openingHours: mergedExtras[matchIdx].openingHours || extraCandidate.openingHours,
             source: mergedExtras[matchIdx].source === 'website' ? 'combined' : 'google_maps',
           };
         } else {
-          mergedExtras.push({
-            name: extraName,
-            address: extraPlace.address,
-            destination: extraPlace.destination,
-            phone: extraPlace.phone,
-            whatsapp: null,
-            openingHours: extraPlace.openingHours,
-            googleMapsUrl: extraPlace.canonicalUrl,
-            verifiedPin: extraPlace.verifiedPin,
-            source: 'google_maps',
-          });
+          mergedExtras.push(extraCandidate);
         }
       }
-      parsed.additionalLocations = mergedExtras.slice(0, 6);
+      parsed.additionalLocations = mergedExtras.slice(0, MAX_SETUP_LOCATIONS);
     }
 
     const processingMs = Math.max(1, Date.now() - startedAt);

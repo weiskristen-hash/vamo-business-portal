@@ -1899,3 +1899,54 @@ body.vamo-keyboard-open .shell-content {
   font-size: 0.8rem;
   font-weight: 700;
 }
+.qs-loc-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qs-loc-social {
+  font-size: 0.75rem;
+  color: #475569;
+}
+.qs-loc-saved {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #047857;
+}
+.qs-loc-failed {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #b91c1c;
+}
+.qs-loc-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+}
+.qs-retry-banner {
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  color: #991b1b;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+.post-for-address {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--vamo-text-muted, #64748b);
+  margin-top: 2px;
+}
+@media (max-width: 560px) {
+  .qs-loc-edit-grid {
+    grid-template-columns: 1fr;
+  }
+}

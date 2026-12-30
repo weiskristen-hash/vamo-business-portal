@@ -1264,7 +1264,21 @@ export const frTranslations: Record<string, any> = {
       "ACTIVE_BADGE": "Actif",
       "ROLE_OWNER": "Propriétaire",
       "SWITCH_BTN": "Passer à cet établissement",
-      "SWITCHING": "Changement…"
+      "SWITCHING": "Changement…",
+      "MODE_TITLE": "Comment souhaitez-vous ajouter cet établissement ?",
+      "MODE_COPY_TITLE": "Copier un établissement existant",
+      "MODE_COPY_DESC": "Préremplissez les infos depuis un autre établissement (tous champs modifiables). L’adresse, le repère et le lien Google Maps restent uniques.",
+      "MODE_QUICK_SETUP_TITLE": "Configuration rapide d’un nouvel établissement",
+      "MODE_QUICK_SETUP_DESC": "Créez un profil indépendant à partir du lien Google Maps, site web, réseaux sociaux ou captures de cet établissement.",
+      "COPY_SELECT_LABEL": "Sélectionnez l’établissement à copier",
+      "COPY_INDEPENDENT_NOTE": "Prérempli pour gagner du temps — chaque champ reste modifiable indépendamment. L’adresse, le repère et Google Maps ne sont jamais copiés.",
+      "QUICK_SETUP_MANUAL_NOTE": "Saisissez ci-dessous les informations indépendantes de ce nouvel établissement.",
+      "SAME_BRAND_DISTINCT_HINT": "Même nom de marque qu’un autre établissement — votre adresse physique et votre repère uniques distinguent ce profil.",
+      "UNIQUE_PHYSICAL_REQUIRED": "Cette adresse ou ce repère correspond déjà à un établissement existant. Saisissez une adresse physique et un repère uniques.",
+      "GOOGLE_LINK_INDEPENDENT_HINT": "Optionnel — saisissez le lien Google Maps propre à cet établissement (jamais hérité d’un autre).",
+      "UPLOAD_LOGO": "Importer un logo",
+      "CHANGE_LOGO": "Changer le logo",
+      "REMOVE_LOGO": "Retirer le logo"
     },
     "QUICK_SETUP": {
       "DUPLICATE_TITLE": "Établissement similaire détecté",
@@ -1281,8 +1295,18 @@ export const frTranslations: Record<string, any> = {
       "USE_SUGGESTED": "Utiliser la suggestion",
       "KEEP_MINE": "Conserver ma saisie",
       "EXTRA_LOCATIONS_TITLE": "Autres établissements détectés",
-      "EXTRA_LOCATIONS_DESC": "Sélectionnez les établissements supplémentaires à ajouter maintenant. Tous partagent un seul abonnement et quota.",
-      "EXTRA_LOC_DUPLICATE": "Établissement similaire déjà sur VAMO : {{name}}"
+      "EXTRA_LOCATIONS_DESC": "Sélectionnez les établissements supplémentaires à ajouter maintenant. Chacun dispose de son propre profil tout en partageant un seul abonnement et quota.",
+      "EXTRA_LOC_DUPLICATE": "Établissement similaire déjà sur VAMO : {{name}}",
+      "EXTRA_LOC_ADDRESS_NEEDED": "Ajoutez une adresse physique unique avant d’enregistrer cet établissement.",
+      "EXTRA_LOC_UNIQUE_PIN_REQUIRED": "Une adresse physique unique et des coordonnées vérifiées sont requises — l’adresse principale n’est jamais substituée.",
+      "EXTRA_LOC_SAVED": "Établissement créé indépendamment",
+      "EXTRA_LOC_FAILED": "Impossible d’enregistrer cet établissement — vérifiez les informations et réessayez.",
+      "RETRY_BANNER_TITLE": "Certains établissements n’ont pas pu être enregistrés",
+      "RETRY_BANNER_DESC": "Les établissements déjà enregistrés ne seront pas dupliqués. Corrigez les champs ci-dessus et réessayez uniquement ceux en échec, ou passez à votre première publication.",
+      "RETRY_FAILED_BTN": "Réessayer les établissements en échec",
+      "CONTINUE_FIRST_POST": "Continuer vers la première publication",
+      "EDIT_LOCATION": "Modifier",
+      "DONE_EDITING": "Terminé"
     },
     "COMPLETENESS": {
       "TITLE": "Profile Completeness",

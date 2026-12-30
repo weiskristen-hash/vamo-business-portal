@@ -893,6 +893,10 @@ describe('OnboardingComponent (Canonical Source Parity)', () => {
               destination: 'Cabarete',
               phone: '+1 809 555 3333',
               whatsapp: null,
+              email: null,
+              website: null,
+              instagram: null,
+              facebook: null,
               openingHours: null,
               googleMapsUrl: null,
               verifiedPin: { lat: 19.751, lng: -70.411, source: 'google_places' },
@@ -934,6 +938,125 @@ describe('OnboardingComponent (Canonical Source Parity)', () => {
       expect(component.businessPhone).toBe('+1 809 555 9999');
       component.toggleDiscoveredLocation(0);
       expect(component.discoveredLocations()[0].selected).toBe(true);
+    });
+
+    it('handles 7 El Mosquito locations with distinct Instagrams/hours, refuses silent primary address substitution, and retries only failed saves without duplicates', async () => {
+      component.selectedArea.set(mockAreas[0]);
+      component.currentStep.set('business-details');
+      component.businessName = 'El Mosquito';
+      component.businessType = 'restaurant_and_bar';
+      component.businessDescription = 'Iconic coastal cocktail bar and live music venue in the Dominican Republic.';
+      component.businessPhone = '+1 809 555 0100';
+      component.businessAddress = 'Calle Principal 1, Las Terrenas';
+      component.setBusinessPin(19.3175, -69.5422);
+
+      // 6 additional "El Mosquito" locations (7 total) with distinct Instagrams & opening hours
+      const extraBranches = [
+        { name: 'El Mosquito', address: 'Playa Bonita 22', destination: 'Las Terrenas', instagram: '@elmosquito.bonita', pin: { lat: 19.322, lng: -69.571, source: 'google_maps_url' as const } },
+        { name: 'El Mosquito', address: 'Punta Popy 8', destination: 'Las Terrenas', instagram: '@elmosquito.popy', pin: { lat: 19.326, lng: -69.528, source: 'google_maps_url' as const } },
+        { name: 'El Mosquito', address: 'Playa Cabarete 4', destination: 'Cabarete', instagram: '@elmosquito.cabarete', pin: { lat: 19.7498, lng: -70.4083, source: 'google_maps_url' as const } },
+        { name: 'El Mosquito', address: 'Pedro Clisante 19', destination: 'Sosúa', instagram: '@elmosquito.sosua', pin: { lat: 19.754, lng: -70.517, source: 'google_maps_url' as const } },
+        // Branch #5 deliberately missing address & pin -> MUST fail rather than substituting primary address/pin!
+        { name: 'El Mosquito', address: null, destination: 'Santo Domingo', instagram: '@elmosquito.sdq', pin: null },
+        { name: 'El Mosquito', address: 'Bávaro Plaza 3', destination: 'Punta Cana', instagram: '@elmosquito.bavaro', pin: { lat: 18.681, lng: -68.426, source: 'google_maps_url' as const } },
+      ];
+
+      await component.applyQuickSetup({
+        details: {
+          isBusinessInfo: true,
+          name: 'El Mosquito',
+          description: 'Iconic coastal cocktail bar and live music venue in the Dominican Republic.',
+          businessType: 'restaurant_and_bar',
+          address: 'Calle Principal 1, Las Terrenas',
+          destination: 'Las Terrenas',
+          phone: '+1 809 555 0100',
+          whatsapp: '+1 809 555 0100',
+          email: 'hola@elmosquito.do',
+          website: 'https://elmosquito.do',
+          instagram: '@elmosquito.lt',
+          facebook: null,
+          googleBusinessLink: null,
+          openingHours: null,
+          hasLogoCandidate: false,
+          uncertainFields: [],
+          conflictingFields: [],
+          additionalLocations: extraBranches.map((b) => ({
+            name: b.name,
+            address: b.address,
+            destination: b.destination,
+            phone: '+1 809 555 0199',
+            whatsapp: null,
+            email: null,
+            website: null,
+            instagram: b.instagram,
+            facebook: null,
+            openingHours: [{ day: 'friday' as const, opens_at: '18:00', closes_at: '02:00', closed: false }],
+            googleMapsUrl: null,
+            verifiedPin: b.pin,
+            source: 'google_maps' as const,
+          })),
+          verifiedPin: { lat: 19.3175, lng: -69.5422, source: 'google_maps_url' },
+          notes: null,
+        },
+        meta: null,
+        logoFile: null,
+      });
+
+      // Confirm all 6 extra locations
+      for (let i = 0; i < 6; i++) {
+        component.toggleDiscoveredLocation(i);
+      }
+
+      const createdPayloads: any[] = [];
+      let failSosuaOnce = true;
+      const fakeLocationsService = {
+        createLocationAndVerifyActive: vi.fn(async (payload: any) => {
+          if (payload.instagram === '@elmosquito.sosua' && failSosuaOnce) {
+            failSosuaOnce = false;
+            throw new Error('Transient Directus timeout');
+          }
+          createdPayloads.push(payload);
+          return { providerId: `prov-extra-${createdPayloads.length}`, user: { id: 'u1' } };
+        }),
+        switchTo: vi.fn().mockResolvedValue(true),
+      };
+      (component as any).locationsService = fakeLocationsService;
+      const auth = TestBed.inject(AuthService) as any;
+      vi.spyOn(auth, 'currentUser', 'get').mockReturnValue({
+        id: 'u1',
+        email: 'owner@elmosquito.do',
+        provider_link: { id: 'prov-primary' },
+      });
+
+      await component.submitBusinessDetails();
+
+      // Primary created once; 4 valid branches saved; Sosúa failed transiently; Santo Domingo failed due to missing unique address/pin (NEVER substituted primary!)
+      expect(component.primaryCreatedProviderId).toBe('prov-primary');
+      expect(createdPayloads.length).toBe(4);
+      expect(createdPayloads.some((p) => p.instagram === '@elmosquito.sdq')).toBe(false);
+      expect(component.hasFailedDiscoveredLocations()).toBe(true);
+      expect(component.discoveredLocations()[3].saveStatus).toBe('failed');
+      expect(component.discoveredLocations()[4].saveStatus).toBe('failed');
+
+      // Owner fills Santo Domingo's unique address & pin, then retries ONLY failed locations
+      component.discoveredLocations.update((arr) =>
+        arr.map((item, idx) =>
+          idx === 4
+            ? {
+                ...item,
+                address: 'Calle El Conde 10, Zona Colonial',
+                verifiedPin: { lat: 18.473, lng: -69.884, source: 'google_maps_url' },
+              }
+            : item,
+        ),
+      );
+      await component.retryFailedLocations();
+
+      // Retry saved ONLY the 2 failed locations (6 total additional created, ZERO duplicates, primary NOT recreated!)
+      expect(createdPayloads.length).toBe(6);
+      expect(component.hasFailedDiscoveredLocations()).toBe(false);
+      expect(component.discoveredLocations().every((l) => l.saveStatus === 'saved' && Boolean(l.savedProviderId))).toBe(true);
+      expect(fakeLocationsService.switchTo).toHaveBeenCalledWith('prov-primary');
     });
   });
 

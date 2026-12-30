@@ -1119,7 +1119,21 @@ export const esTranslations: Record<string, any> = {
       "ACTIVE_BADGE": "Activa",
       "ROLE_OWNER": "Propietario",
       "SWITCH_BTN": "Cambiar a esta ubicación",
-      "SWITCHING": "Cambiando…"
+      "SWITCHING": "Cambiando…",
+      "MODE_TITLE": "¿Cómo deseas agregar esta ubicación?",
+      "MODE_COPY_TITLE": "Copiar una ubicación existente",
+      "MODE_COPY_DESC": "Precarga marca y datos de otra sucursal con todos los campos editables. La dirección, el pin y el enlace de Google Maps siempre son únicos.",
+      "MODE_QUICK_SETUP_TITLE": "Configuración rápida de nueva ubicación",
+      "MODE_QUICK_SETUP_DESC": "Crea un perfil independiente con el enlace de Google Maps, sitio web, redes o capturas propias de esta sucursal.",
+      "COPY_SELECT_LABEL": "Selecciona la ubicación a copiar",
+      "COPY_INDEPENDENT_NOTE": "Precargado para ahorrar tiempo — todos los campos son editables de forma independiente. La dirección, el pin y Google Maps nunca se copian.",
+      "QUICK_SETUP_MANUAL_NOTE": "Ingresa abajo los datos independientes de esta nueva ubicación.",
+      "SAME_BRAND_DISTINCT_HINT": "Mismo nombre de marca que otra sucursal — tu dirección física y pin únicos mantienen este perfil independiente.",
+      "UNIQUE_PHYSICAL_REQUIRED": "Esta dirección o pin coincide con una ubicación existente. Ingresa una dirección física y pin únicos.",
+      "GOOGLE_LINK_INDEPENDENT_HINT": "Opcional — ingresa el enlace de Google Maps específico de esta sucursal (nunca se hereda de otra).",
+      "UPLOAD_LOGO": "Subir logo",
+      "CHANGE_LOGO": "Cambiar logo",
+      "REMOVE_LOGO": "Quitar logo"
     },
     "QUICK_SETUP": {
       "DUPLICATE_TITLE": "Posible negocio existente encontrado",
@@ -1136,8 +1150,18 @@ export const esTranslations: Record<string, any> = {
       "USE_SUGGESTED": "Usar sugerido",
       "KEEP_MINE": "Conservar mío",
       "EXTRA_LOCATIONS_TITLE": "Ubicaciones adicionales encontradas",
-      "EXTRA_LOCATIONS_DESC": "Selecciona las sucursales adicionales que quieras agregar ahora. Todas comparten una sola suscripción y cupo.",
-      "EXTRA_LOC_DUPLICATE": "Negocio similar ya en VAMO: {{name}}"
+      "EXTRA_LOCATIONS_DESC": "Selecciona las sucursales adicionales que quieras agregar ahora. Cada ubicación tiene su perfil independiente y comparte una sola suscripción y cupo.",
+      "EXTRA_LOC_DUPLICATE": "Negocio similar ya en VAMO: {{name}}",
+      "EXTRA_LOC_ADDRESS_NEEDED": "Agrega una dirección física única antes de guardar esta ubicación.",
+      "EXTRA_LOC_UNIQUE_PIN_REQUIRED": "Se requiere una dirección física única y coordenadas válidas — nunca se sustituye la ubicación principal.",
+      "EXTRA_LOC_SAVED": "Ubicación creada de forma independiente",
+      "EXTRA_LOC_FAILED": "No se pudo guardar esta ubicación — revisa los datos e inténtalo de nuevo.",
+      "RETRY_BANNER_TITLE": "Algunas ubicaciones no se pudieron guardar",
+      "RETRY_BANNER_DESC": "Las ubicaciones ya guardadas no se duplicarán. Corrige los datos resaltados y reintenta solo las fallidas, o continúa a tu primera publicación.",
+      "RETRY_FAILED_BTN": "Reintentar ubicaciones fallidas",
+      "CONTINUE_FIRST_POST": "Continuar a crear primera publicación",
+      "EDIT_LOCATION": "Editar",
+      "DONE_EDITING": "Listo"
     },
     "COMPLETENESS": {
       "TITLE": "Perfil completado",

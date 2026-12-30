@@ -6,6 +6,7 @@ import { I18nService } from '../../../core/i18n/i18n.service';
 import {
   BusinessSetupDetails,
   BusinessSetupMeta,
+  MAX_SETUP_LOCATIONS,
   MultiSourceImagePayload,
   QuickSetupSourceSummary,
   cleanSocialHandleOrUrl,
@@ -47,7 +48,7 @@ type SetupErrorCode =
   | 'unreadable'
   | 'unavailable';
 
-const MAX_MAPS_LINKS = 5;
+const MAX_MAPS_LINKS = MAX_SETUP_LOCATIONS;
 const MAX_SCREENSHOTS = 3;
 const MAX_PHOTOS = 3;
 
@@ -276,6 +277,7 @@ function uint8ToBase64(bytes: Uint8Array): string {
               [name]="'qsMapsLink_' + i"
               class="form-control qs-url-input"
               [(ngModel)]="googleMapsLinks[i]"
+              (paste)="onMapsPaste($event, i)"
               [placeholder]="c.mapsPlaceholder"
               [disabled]="busy"
               inputmode="url"
@@ -295,7 +297,7 @@ function uint8ToBase64(bytes: Uint8Array): string {
           <div class="qs-inline-meta">
             <p class="qs-field-hint">{{ c.mapsHint }}</p>
             <button
-              *ngIf="mode === 'onboarding' && googleMapsLinks.length < 5"
+              *ngIf="mode === 'onboarding' && googleMapsLinks.length < maxMapsLinks"
               type="button"
               class="qs-text-btn"
               [disabled]="busy"
@@ -638,6 +640,7 @@ export class QuickSetupPanelComponent implements OnDestroy {
   private readonly i18n = inject(I18nService);
   private readonly cdr = inject(ChangeDetectorRef);
 
+  readonly maxMapsLinks = MAX_MAPS_LINKS;
   googleMapsLinks: string[] = [''];
   websiteUrl = '';
   instagramUrl = '';
@@ -689,6 +692,25 @@ export class QuickSetupPanelComponent implements OnDestroy {
     if (this.googleMapsLinks.length < MAX_MAPS_LINKS) {
       this.googleMapsLinks = [...this.googleMapsLinks, ''];
     }
+  }
+
+  onMapsPaste(event: ClipboardEvent, index: number): void {
+    if (this.mode !== 'onboarding') return;
+    const pasted = event.clipboardData?.getData('text') || '';
+    const lines = pasted
+      .split(/[\r\n]+/)
+      .map((l) => l.trim())
+      .filter((l) => /^https?:\/\//i.test(l));
+    if (lines.length <= 1) return;
+    event.preventDefault();
+    const next = [...this.googleMapsLinks];
+    next[index] = lines[0];
+    for (const extra of lines.slice(1)) {
+      if (next.length >= MAX_MAPS_LINKS) break;
+      next.push(extra);
+    }
+    this.googleMapsLinks = next;
+    this.cdr.markForCheck();
   }
 
   removeMapsLink(index: number): void {

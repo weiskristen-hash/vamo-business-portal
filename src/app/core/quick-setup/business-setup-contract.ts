@@ -65,12 +65,18 @@ export interface VerifiedSetupPin {
   source: 'google_places' | 'google_maps_url';
 }
 
+export const MAX_SETUP_LOCATIONS = 25;
+
 export interface DiscoveredBusinessLocation {
   name: string;
   address: string | null;
   destination: string | null;
   phone: string | null;
   whatsapp: string | null;
+  email: string | null;
+  website: string | null;
+  instagram: string | null;
+  facebook: string | null;
   openingHours: OpeningHour[] | null;
   googleMapsUrl: string | null;
   verifiedPin: VerifiedSetupPin | null;
@@ -562,9 +568,106 @@ export function normalizeOpeningHours(raw: unknown): OpeningHour[] | null {
   });
 }
 
+/** Haversine distance in meters between two WGS-84 points. */
+export function haversineMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const R = 6_371_000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+}
+
+function normalizeLocationCompareStr(raw: string | null | undefined): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function extractMapsCanonicalKey(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const u = new URL(rawUrl);
+    const cid = u.searchParams.get('cid');
+    if (cid && cid.trim()) return `cid:${cid.trim()}`;
+    const ftid = u.pathname.match(/0x[0-9a-f]+:0x[0-9a-f]+/i);
+    if (ftid?.[0]) return `ftid:${ftid[0].toLowerCase()}`;
+    const cleanPath = u.pathname.replace(/\/+$/, '').toLowerCase();
+    return `${u.hostname.toLowerCase()}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Determines whether two business locations represent the SAME physical place using
+ * verified identifiers (Google Maps ID/URL), coordinates (<= 75m), or normalized address+destination.
+ * NEVER merges two separate physical locations solely because they share the same brand name
+ * (e.g. seven "El Mosquito" locations at different addresses).
+ */
+export function areSamePhysicalLocation(
+  a: {
+    name?: string | null;
+    address?: string | null;
+    destination?: string | null;
+    googleMapsUrl?: string | null;
+    verifiedPin?: { lat: number; lng: number } | null;
+  },
+  b: {
+    name?: string | null;
+    address?: string | null;
+    destination?: string | null;
+    googleMapsUrl?: string | null;
+    verifiedPin?: { lat: number; lng: number } | null;
+  },
+): boolean {
+  const keyA = extractMapsCanonicalKey(a.googleMapsUrl);
+  const keyB = extractMapsCanonicalKey(b.googleMapsUrl);
+  if (keyA && keyB && keyA === keyB) {
+    return true;
+  }
+
+  if (a.verifiedPin && b.verifiedPin) {
+    const dist = haversineMeters(a.verifiedPin, b.verifiedPin);
+    if (dist <= 75) return true;
+    // Two distinct verified pins > 75m apart are definitively different physical locations
+    return false;
+  }
+
+  const addrA = normalizeLocationCompareStr(a.address);
+  const addrB = normalizeLocationCompareStr(b.address);
+  const destA = normalizeLocationCompareStr(a.destination);
+  const destB = normalizeLocationCompareStr(b.destination);
+
+  if (addrA.length >= 6 && addrB.length >= 6) {
+    const sameAddr = addrA === addrB;
+    const compatibleDest = !destA || !destB || destA === destB || destA.includes(destB) || destB.includes(destA);
+    return sameAddr && compatibleDest;
+  }
+
+  // Only treat as duplicate when NEITHER has a distinguishing address, Maps URL, or pin,
+  // AND both name + destination are identical.
+  if (!addrA && !addrB && !keyA && !keyB && !a.verifiedPin && !b.verifiedPin) {
+    const nameA = normalizeLocationCompareStr(a.name);
+    const nameB = normalizeLocationCompareStr(b.name);
+    return Boolean(nameA && nameB && nameA === nameB && destA === destB);
+  }
+
+  return false;
+}
+
 function normalizeAdditionalLocations(raw: unknown): DiscoveredBusinessLocation[] {
   if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
   const out: DiscoveredBusinessLocation[] = [];
 
   for (const item of raw) {
@@ -572,27 +675,51 @@ function normalizeAdditionalLocations(raw: unknown): DiscoveredBusinessLocation[
     const rec = item as Record<string, unknown>;
     const name = cleanText(rec['name'], 120);
     if (!name) continue;
-    const address = cleanText(rec['address'], 240);
-    const key = `${name.toLowerCase()}|${(address || '').toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
 
     const src = rec['source'];
     const source: DiscoveredBusinessLocation['source'] =
       src === 'google_maps' || src === 'website' || src === 'combined' ? src : 'website';
 
-    out.push({
+    const candidate: DiscoveredBusinessLocation = {
       name,
-      address,
+      address: cleanText(rec['address'], 240),
       destination: cleanText(rec['destination'], 100),
       phone: cleanPhone(rec['phone']),
       whatsapp: cleanPhone(rec['whatsapp']),
+      email: cleanEmail(rec['email']),
+      website: cleanWebsite(rec['website']),
+      instagram: cleanSocialHandleOrUrl(rec['instagram'], 'instagram'),
+      facebook: cleanSocialHandleOrUrl(rec['facebook'], 'facebook'),
       openingHours: normalizeOpeningHours(rec['openingHours']),
       googleMapsUrl: cleanGoogleMapsLink(rec['googleMapsUrl']),
       verifiedPin: cleanVerifiedPin(rec['verifiedPin']),
       source,
-    });
-    if (out.length >= 6) break;
+    };
+
+    const existingIdx = out.findIndex((prev) => areSamePhysicalLocation(prev, candidate));
+    if (existingIdx >= 0) {
+      // Merge richer non-null fields for the SAME physical location
+      const prev = out[existingIdx];
+      out[existingIdx] = {
+        ...prev,
+        address: prev.address || candidate.address,
+        destination: prev.destination || candidate.destination,
+        phone: prev.phone || candidate.phone,
+        whatsapp: prev.whatsapp || candidate.whatsapp,
+        email: prev.email || candidate.email,
+        website: prev.website || candidate.website,
+        instagram: prev.instagram || candidate.instagram,
+        facebook: prev.facebook || candidate.facebook,
+        openingHours: prev.openingHours || candidate.openingHours,
+        googleMapsUrl: prev.googleMapsUrl || candidate.googleMapsUrl,
+        verifiedPin: prev.verifiedPin || candidate.verifiedPin,
+        source: prev.source !== candidate.source ? 'combined' : prev.source,
+      };
+      continue;
+    }
+
+    out.push(candidate);
+    if (out.length >= MAX_SETUP_LOCATIONS) break;
   }
 
   return out;

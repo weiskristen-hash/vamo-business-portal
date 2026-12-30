@@ -312,7 +312,7 @@ describe('Quick Setup — Business Setup Extraction & Auth Gate', () => {
     });
     const res = await handleBusinessSetupExtraction(
       req,
-      baseEnv({ GOOGLE_PLACES_API_KEY: 'test-places-key' }),
+      baseEnv({ GOOGLE_PLACES_API_KEY: 'test-places-key', GOOGLE_PLACES_COMPLIANCE_VERIFIED: 'true' }),
       mockFetch as unknown as typeof fetch,
     );
     expect(res.status).toBe(200);
@@ -474,5 +474,104 @@ describe('Quick Setup — Business Setup Extraction & Auth Gate', () => {
       source: 'google_maps_url',
     });
     expect(calledUrls.some((u) => u.includes('instagram.com'))).toBe(false);
+  });
+
+  it('keeps Google Places API disabled when compliance flag is not verified, preserves 7 identical "El Mosquito" brand locations, and supports 22 locations in bounded batches', async () => {
+    const calledUrls: string[] = [];
+    const mosquitoMapsLinks = [
+      'https://www.google.com/maps/place/El+Mosquito,+Calle+Principal+1,+Las+Terrenas/@19.3175,-69.5422,17z',
+      'https://www.google.com/maps/place/El+Mosquito,+Playa+Bonita+22,+Las+Terrenas/@19.3220,-69.5710,17z',
+      'https://www.google.com/maps/place/El+Mosquito,+Punta+Popy+8,+Las+Terrenas/@19.3260,-69.5280,17z',
+      'https://www.google.com/maps/place/El+Mosquito,+Playa+Cabarete+4,+Cabarete/@19.7498,-70.4083,17z',
+      'https://www.google.com/maps/place/El+Mosquito,+Calle+Pedro+Clisante+19,+Sosua/@19.7540,-70.5170,17z',
+      'https://www.google.com/maps/place/El+Mosquito,+Zona+Colonial+10,+Santo+Domingo/@18.4730,-69.8840,17z',
+      'https://www.google.com/maps/place/El+Mosquito,+Bavaro+Plaza+3,+Punta+Cana/@18.6810,-68.4260,17z',
+    ];
+
+    let openAiCallNum = 0;
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/users/me')) {
+        return new Response(
+          JSON.stringify({ data: { id: 'u-mosq', email: 'owner@elmosquito.do', status: 'active', provider_link: null } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('api.openai.com')) {
+        openAiCallNum++;
+        return makeOpenAiSetupResponse({
+          name: 'El Mosquito',
+          address: openAiCallNum === 1 ? 'Calle Principal 1, Las Terrenas' : 'Branch Road 1, Las Terrenas',
+          destination: 'Las Terrenas',
+          instagram: '@elmosquito.lt',
+          additionalLocations:
+            openAiCallNum === 1
+              ? [
+                  {
+                    name: 'El Mosquito',
+                    address: 'Playa Bonita 22, Las Terrenas',
+                    destination: 'Las Terrenas',
+                    phone: '+1 809 555 0102',
+                    whatsapp: null,
+                    email: null,
+                    website: null,
+                    instagram: '@elmosquito.bonita',
+                    facebook: null,
+                    openingHours: [{ day: 'friday', opens_at: '17:00', closes_at: '02:00', closed: false }],
+                    googleMapsUrl: mosquitoMapsLinks[1],
+                    source: 'google_maps',
+                  },
+                ]
+              : [],
+          conflictingFields: [],
+        });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    // 1. Even with GOOGLE_PLACES_API_KEY set, Places API stays DISABLED without GOOGLE_PLACES_COMPLIANCE_VERIFIED='true'
+    const req7 = new Request(`${STAGING_ORIGIN}/api/quick-setup/extract`, {
+      method: 'POST',
+      headers: { Origin: STAGING_ORIGIN, Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'multi_source',
+        googleMapsLinks: mosquitoMapsLinks,
+        language: 'en',
+      }),
+    });
+    const res7 = await handleBusinessSetupExtraction(
+      req7,
+      baseEnv({ GOOGLE_PLACES_API_KEY: 'key-should-stay-disabled', GOOGLE_PLACES_COMPLIANCE_VERIFIED: 'false' }),
+      mockFetch as unknown as typeof fetch,
+    );
+    expect(res7.status).toBe(200);
+    const body7 = (await res7.json()) as any;
+    expect(calledUrls.some((u) => u.includes('places.googleapis.com'))).toBe(false);
+    expect(body7.meta.googlePlacesUsed).toBe(false);
+    // Primary + 6 additional = all 7 distinct physical "El Mosquito" locations preserved (0 wrongly merged!)
+    expect(body7.details.name).toBe('El Mosquito');
+    expect(body7.details.additionalLocations.length).toBe(6);
+    expect(body7.details.additionalLocations[0].instagram).toBe('@elmosquito.bonita');
+
+    // 2. 22 distinct Google Maps links processed in bounded batches of 5 -> primary + 21 additional
+    const twentyTwoLinks = Array.from({ length: 22 }, (_, i) => {
+      const lat = (18.4 + i * 0.05).toFixed(4);
+      const lng = (-70.4 + i * 0.05).toFixed(4);
+      return `https://www.google.com/maps/place/El+Mosquito,+Branch+Road+${i + 1},+Las+Terrenas/@${lat},${lng},17z`;
+    });
+    const req22 = new Request(`${STAGING_ORIGIN}/api/quick-setup/extract`, {
+      method: 'POST',
+      headers: { Origin: STAGING_ORIGIN, Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'multi_source',
+        googleMapsLinks: twentyTwoLinks,
+        language: 'en',
+      }),
+    });
+    const res22 = await handleBusinessSetupExtraction(req22, baseEnv(), mockFetch as unknown as typeof fetch);
+    expect(res22.status).toBe(200);
+    const body22 = (await res22.json()) as any;
+    expect(body22.details.additionalLocations.length).toBe(21);
   });
 });

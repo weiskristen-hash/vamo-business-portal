@@ -1119,7 +1119,21 @@ export const enTranslations: Record<string, any> = {
       "ACTIVE_BADGE": "Active",
       "ROLE_OWNER": "Owner",
       "SWITCH_BTN": "Switch to this location",
-      "SWITCHING": "Switching…"
+      "SWITCHING": "Switching…",
+      "MODE_TITLE": "How would you like to add this location?",
+      "MODE_COPY_TITLE": "Copy an existing location",
+      "MODE_COPY_DESC": "Prefill branding & details from another location, with every field editable. Address, map pin, and Google Maps link stay unique.",
+      "MODE_QUICK_SETUP_TITLE": "Quick Setup a new location",
+      "MODE_QUICK_SETUP_DESC": "Build an independent profile from this location’s own Google Maps link, website, social links, or screenshots.",
+      "COPY_SELECT_LABEL": "Select location to copy from",
+      "COPY_INDEPENDENT_NOTE": "Prefilled for convenience — every field is independently editable. Address, map pin, and Google Maps link are never inherited.",
+      "QUICK_SETUP_MANUAL_NOTE": "Enter this location’s own independent profile details below.",
+      "SAME_BRAND_DISTINCT_HINT": "Same brand name as another location — your unique physical address and map pin keep this profile distinct.",
+      "UNIQUE_PHYSICAL_REQUIRED": "This address or map pin matches an existing location. Please enter a unique physical address and pin.",
+      "GOOGLE_LINK_INDEPENDENT_HINT": "Optional — enter this specific location’s Google Maps link (never copied from another location).",
+      "UPLOAD_LOGO": "Upload logo",
+      "CHANGE_LOGO": "Change logo",
+      "REMOVE_LOGO": "Remove logo"
     },
     "QUICK_SETUP": {
       "DUPLICATE_TITLE": "Possible existing business found",
@@ -1136,8 +1150,18 @@ export const enTranslations: Record<string, any> = {
       "USE_SUGGESTED": "Use suggested",
       "KEEP_MINE": "Keep mine",
       "EXTRA_LOCATIONS_TITLE": "Additional business locations found",
-      "EXTRA_LOCATIONS_DESC": "Select any additional branches you want to add now. All owned locations share one subscription and posting quota.",
-      "EXTRA_LOC_DUPLICATE": "Similar business already on VAMO: {{name}}"
+      "EXTRA_LOCATIONS_DESC": "Select any additional branches you want to add now. Each location gets its own independent profile while sharing one subscription and quota.",
+      "EXTRA_LOC_DUPLICATE": "Similar business already on VAMO: {{name}}",
+      "EXTRA_LOC_ADDRESS_NEEDED": "Add a unique street address before saving this location.",
+      "EXTRA_LOC_UNIQUE_PIN_REQUIRED": "Unique physical address & confirmed map coordinates are required — primary location details are never substituted.",
+      "EXTRA_LOC_SAVED": "Location created independently",
+      "EXTRA_LOC_FAILED": "Could not save this location — review details and retry.",
+      "RETRY_BANNER_TITLE": "Some locations could not be saved",
+      "RETRY_BANNER_DESC": "Already-saved locations will not be duplicated. Fix any highlighted details above and retry only the failed locations, or continue to your first post.",
+      "RETRY_FAILED_BTN": "Retry failed locations",
+      "CONTINUE_FIRST_POST": "Continue to create first post",
+      "EDIT_LOCATION": "Edit",
+      "DONE_EDITING": "Done"
     },
     "COMPLETENESS": {
       "TITLE": "Profile Completeness",
