@@ -34,6 +34,8 @@ export class LocationsService implements OnDestroy {
   readonly switching = signal<boolean>(false);
   readonly lastError = signal<string | null>(null);
   readonly activeProviderId = signal<string | null>(null);
+  /** True when the active provider_link was absent from provider_members (e.g. admin or Studio-linked account). */
+  readonly activeMissingFromMembers = signal<boolean>(false);
 
   readonly activeLocation = computed<BusinessLocation | null>(() => {
     const activeId = this.activeProviderId();
@@ -54,11 +56,16 @@ export class LocationsService implements OnDestroy {
   /**
    * Matches Isla-Labs-DR/vamo-app: only owners add locations (managers cannot publish or add),
    * and only when the multi-location list loaded successfully so the user can always switch back.
+   * Also supports active owners whose provider_link is authoritative even if provider_members
+   * has not yet backfilled their initial row (e.g. Directus Admin or Studio-linked staging testers).
    */
   readonly canAddLocation = computed<boolean>(() => {
     if (!this.loaded()) return false;
     const active = this.activeLocation();
-    return Boolean(active && active.role === 'owner');
+    if (active) {
+      return active.role === 'owner';
+    }
+    return Boolean(this.activeProviderId());
   });
 
   /** Matches existing restriction: managers cannot publish posts. */
@@ -69,6 +76,8 @@ export class LocationsService implements OnDestroy {
 
   private userSub?: Subscription;
   private lastUserId: string | null = null;
+  private inFlightLoad: Promise<BusinessLocation[]> | null = null;
+  private suppressSessionEmitForId: string | null = null;
   private activeSwitchGuard: UnsavedLocationSwitchGuard | null = null;
   private pendingSwitchTarget = signal<BusinessLocation | null>(null);
   readonly pendingSwitchConfirm = this.pendingSwitchTarget.asReadonly();
@@ -155,12 +164,23 @@ export class LocationsService implements OnDestroy {
     }
 
     if (prevProviderId && nextProviderId && prevProviderId !== nextProviderId) {
-      this.locationChangedSubject.next({
-        previousId: prevProviderId,
-        currentId: nextProviderId,
-        source: 'session',
-      });
+      if (this.suppressSessionEmitForId === nextProviderId) {
+        this.suppressSessionEmitForId = null;
+      } else {
+        this.locationChangedSubject.next({
+          previousId: prevProviderId,
+          currentId: nextProviderId,
+          source: 'session',
+        });
+      }
     }
+  }
+
+  /** Ensures locations have been fetched at least once before role/quota checks run. */
+  async ensureLoaded(): Promise<BusinessLocation[]> {
+    if (this.loaded()) return this.locations();
+    if (this.inFlightLoad) return this.inFlightLoad;
+    return this.load();
   }
 
   /**
@@ -168,20 +188,36 @@ export class LocationsService implements OnDestroy {
    * Returns [] and keeps loaded=false on failure so add-location stays safely disabled.
    */
   async load(): Promise<BusinessLocation[]> {
+    if (this.inFlightLoad) return this.inFlightLoad;
+    const run = this.executeLoad();
+    this.inFlightLoad = run;
+    try {
+      return await run;
+    } finally {
+      if (this.inFlightLoad === run) {
+        this.inFlightLoad = null;
+      }
+    }
+  }
+
+  private async executeLoad(): Promise<BusinessLocation[]> {
     const flowId = runtimeConfig.providerListLocationsFlow;
     if (!flowId) {
       this.locations.set([]);
       this.loaded.set(false);
+      this.activeMissingFromMembers.set(false);
       return [];
     }
 
     this.loading.set(true);
     this.lastError.set(null);
     try {
-      const body = await this.callFlow(flowId, {});
+      const rawBody = await this.callFlow(flowId, {});
+      const body = rawBody?.data && Array.isArray(rawBody.data.locations) ? rawBody.data : rawBody;
       if (!body || !Array.isArray(body.locations)) {
         this.locations.set([]);
         this.loaded.set(false);
+        this.activeMissingFromMembers.set(false);
         return [];
       }
       const list: BusinessLocation[] = body.locations
@@ -195,17 +231,40 @@ export class LocationsService implements OnDestroy {
           role: l.role === 'manager' ? 'manager' : 'owner',
         }));
 
+      const resolvedActiveId =
+        typeof body.active === 'string' && body.active
+          ? body.active
+          : (this.authService.currentUser?.provider_link?.id ?? null);
+
+      let missingFromMembers = false;
+      const activeProviderObj = this.authService.currentUser?.provider_link;
+      if (resolvedActiveId && activeProviderObj && activeProviderObj.id === resolvedActiveId && !list.some((l) => l.id === resolvedActiveId)) {
+        missingFromMembers = true;
+        const logoId =
+          typeof activeProviderObj.logo === 'object'
+            ? (activeProviderObj.logo as any)?.id ?? null
+            : activeProviderObj.logo ?? null;
+        list.unshift({
+          id: activeProviderObj.id,
+          name: String(activeProviderObj.name || ''),
+          logo: logoId,
+          city: activeProviderObj.city ?? null,
+          status: activeProviderObj.status ?? null,
+          role: 'owner',
+        });
+      }
+
+      this.activeMissingFromMembers.set(missingFromMembers);
       this.locations.set(list);
       this.loaded.set(true);
-      if (typeof body.active === 'string' && body.active) {
-        this.activeProviderId.set(body.active);
-      } else if (this.authService.currentUser?.provider_link?.id) {
-        this.activeProviderId.set(this.authService.currentUser.provider_link.id);
+      if (resolvedActiveId) {
+        this.activeProviderId.set(resolvedActiveId);
       }
       return list;
     } catch {
       this.locations.set([]);
       this.loaded.set(false);
+      this.activeMissingFromMembers.set(false);
       return [];
     } finally {
       this.loading.set(false);
@@ -286,7 +345,13 @@ export class LocationsService implements OnDestroy {
         throw err;
       }
 
-      const reloaded = await this.authService.reloadCurrentUser();
+      this.suppressSessionEmitForId = providerId;
+      let reloaded: VamoUser | null = null;
+      try {
+        reloaded = await this.authService.reloadCurrentUser();
+      } finally {
+        this.suppressSessionEmitForId = null;
+      }
       const confirmedId = reloaded?.provider_link?.id ?? null;
       if (confirmedId !== providerId) {
         throw new Error('ACTIVE_LOCATION_MISMATCH');
@@ -368,7 +433,13 @@ export class LocationsService implements OnDestroy {
   private async syncFromRemoteTab(expectedProviderId: string): Promise<void> {
     const previousId = this.activeProviderId();
     try {
-      const reloaded = await this.authService.reloadCurrentUser();
+      this.suppressSessionEmitForId = expectedProviderId;
+      let reloaded: VamoUser | null = null;
+      try {
+        reloaded = await this.authService.reloadCurrentUser();
+      } finally {
+        this.suppressSessionEmitForId = null;
+      }
       const confirmedId = reloaded?.provider_link?.id ?? null;
       this.activeProviderId.set(confirmedId);
       await this.load();

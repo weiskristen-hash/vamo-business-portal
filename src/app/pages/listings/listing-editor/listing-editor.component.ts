@@ -10,6 +10,11 @@ import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
 import { BusinessService } from '../../../core/services/business.service';
 import { LocationsService, UnsavedLocationSwitchGuard } from '../../../core/services/locations.service';
+import {
+  FlyerLocationSuggestion,
+  LocationIntelligenceService,
+  matchFlyerToOwnedLocation,
+} from '../../../core/services/location-intelligence.service';
 import { BusinessLocation, locationLabel, nearestArea } from '../../../core/models/business-location.model';
 import { CustomerErrorService } from '../../../core/services/customer-error.service';
 import { VamoEvent, Area, EVENT_CATEGORIES, EventCategory, PRICE_UNITS, PriceUnit, OrderedEventImage } from '../../../core/models/event.model';
@@ -223,6 +228,36 @@ export interface EditorGalleryItem {
                 </button>
               </div>
               <span class="post-for-single-hint">{{ 'PORTAL.LOCATIONS.ONE_LOCATION_PER_POST' | translate }}</span>
+              <div
+                *ngIf="quickPostLocationSuggestion as suggestion"
+                class="qp-loc-suggestion"
+                data-testid="qp-location-suggestion"
+              >
+                <span *ngIf="!suggestion.isCurrentActive">
+                  {{ qpText('suggestedLocationPrefix') }} <strong>{{ formatPostForLocation(suggestion.location) }}</strong>
+                </span>
+                <span *ngIf="suggestion.isCurrentActive">
+                  {{ qpText('suggestedLocationMatchesActive') }}
+                </span>
+                <button
+                  *ngIf="!suggestion.isCurrentActive"
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  [disabled]="submitting || switchingPostFor"
+                  (click)="applySuggestedPostForLocation()"
+                >
+                  {{ qpText('switchAndConfirmBtn') }}
+                </button>
+                <button
+                  *ngIf="suggestion.isCurrentActive && !postForConfirmed"
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  [disabled]="submitting || switchingPostFor"
+                  (click)="confirmPostForLocation()"
+                >
+                  {{ 'PORTAL.LOCATIONS.CONFIRM_LOCATION_BTN' | translate }}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -835,11 +870,19 @@ export interface EditorGalleryItem {
                 </span>
                 <div *ngIf="quickPostVenueSuggestion" class="qp-ed-venue-chip">
                   <span>{{ qpText('venueSuggestionPrefix') }} <strong>{{ quickPostVenueSuggestion }}</strong></span>
-                  <button type="button" class="qp-ed-confirm-chip" (click)="applyQuickPostVenueSuggestion()">
-                    {{ qpText('useFlyerVenue') }}
+                  <button
+                    type="button"
+                    class="qp-ed-confirm-chip"
+                    [disabled]="resolvingFlyerVenue"
+                    (click)="applyQuickPostVenueSuggestion()"
+                  >
+                    {{ resolvingFlyerVenue ? qpText('resolvingFlyerVenue') : qpText('useFlyerVenue') }}
                   </button>
                   <button type="button" class="btn btn-ghost btn-sm" (click)="quickPostVenueSuggestion = null">✕</button>
                 </div>
+                <span *ngIf="alternativeVenueNotice" class="form-hint" data-testid="qp-alt-venue-notice">
+                  {{ alternativeVenueNotice }}
+                </span>
                 <div *ngIf="quickPostAttention['address'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
                   <span>{{ flag.message }}</span>
                   <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('address')">✓ {{ qpText('confirmChip') }}</button>
@@ -996,7 +1039,7 @@ export interface EditorGalleryItem {
                   <button
                     type="button"
                     class="pricing-tab-btn"
-                    [class.active]="draft.isFree"
+                    [class.active]="!quickPostPricingUnselected && draft.isFree"
                     (click)="setPricingModel('free')"
                   >
                     {{ 'PORTAL.EVENT_EDITOR.FREE_TAB' | translate }}
@@ -1004,7 +1047,7 @@ export interface EditorGalleryItem {
                   <button
                     type="button"
                     class="pricing-tab-btn"
-                    [class.active]="!draft.isFree && !draft.contactForPrice"
+                    [class.active]="!quickPostPricingUnselected && !draft.isFree && !draft.contactForPrice"
                     (click)="setPricingModel('paid')"
                   >
                     {{ 'PORTAL.EVENT_EDITOR.PAID_TAB' | translate }}
@@ -1012,7 +1055,7 @@ export interface EditorGalleryItem {
                   <button
                     type="button"
                     class="pricing-tab-btn"
-                    [class.active]="draft.contactForPrice"
+                    [class.active]="!quickPostPricingUnselected && draft.contactForPrice"
                     (click)="setPricingModel('contact')"
                   >
                     {{ 'PORTAL.EVENT_EDITOR.CONTACT_TAB' | translate }}
@@ -1025,7 +1068,7 @@ export interface EditorGalleryItem {
               </div>
 
               <!-- Price & Currency Inputs when Paid -->
-              <div *ngIf="!draft.isFree && !draft.contactForPrice" class="form-row mt-3">
+              <div *ngIf="!quickPostPricingUnselected && !draft.isFree && !draft.contactForPrice" class="form-row mt-3">
                 <div
                   class="form-group flex-1"
                   [class.qp-ed-field--missing]="qpFieldSeverity('price') === 'missing'"
@@ -1073,7 +1116,7 @@ export interface EditorGalleryItem {
 
               <!-- Price Unit Selector when Paid (matches VAMO mobile app) -->
               <div
-                *ngIf="!draft.isFree && !draft.contactForPrice"
+                *ngIf="!quickPostPricingUnselected && !draft.isFree && !draft.contactForPrice"
                 id="qp-field-price-unit"
                 class="form-group mt-3"
                 [class.qp-ed-field--missing]="qpFieldSeverity('priceUnit') === 'missing'"
@@ -3021,6 +3064,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   private authService = inject(AuthService);
   private businessService = inject(BusinessService);
   private locationsService = inject(LocationsService, { optional: true });
+  private locationIntelligence = inject(LocationIntelligenceService, { optional: true });
   private customerErrorService = inject(CustomerErrorService);
   private cdr = inject(ChangeDetectorRef);
   private i18n = inject(I18nService);
@@ -3062,7 +3106,20 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   confirmPostForLocation(): void {
     this.postForConfirmed = true;
     this.errorMessage = null;
+    if (this.quickPostLocationSuggestion?.isCurrentActive) {
+      this.quickPostLocationSuggestion = null;
+    }
     this.cdr.markForCheck();
+  }
+
+  async applySuggestedPostForLocation(): Promise<void> {
+    const suggestion = this.quickPostLocationSuggestion;
+    if (!suggestion) return;
+    await this.onPostForLocationChange(suggestion.location.id);
+    if (this.activeProviderId === suggestion.location.id) {
+      this.quickPostLocationSuggestion = null;
+      this.cdr.markForCheck();
+    }
   }
 
   async onPostForLocationChange(targetProviderId: string): Promise<void> {
@@ -3142,19 +3199,12 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     // Default event address & map pin to the newly selected location unless user explicitly customized a venue
     if (!this.manuallyEditedFields.has('address')) {
       this.draft.address = this.providerAddress;
+      this.alternativeVenueNotice = null;
     }
     if (!this.manuallyEditedFields.has('location')) {
       if (this.providerLat !== null && this.providerLng !== null) {
-        this.lat = this.providerLat;
-        this.lng = this.providerLng;
-        this.draft.location_point = {
-          type: 'Point',
-          coordinates: [Number(this.providerLng), Number(this.providerLat)],
-        };
-        if (this.map && this.marker) {
-          this.marker.setLatLng([this.providerLat, this.providerLng]);
-          this.map.setView([this.providerLat, this.providerLng], 15);
-        }
+        this.setCoordinates(this.providerLat, this.providerLng, true);
+        this.manuallyEditedFields.delete('location');
         const closest = nearestArea(this.availableAreas, this.providerLat, this.providerLng);
         if (closest) {
           this.selectedAreaId = closest.id;
@@ -3163,7 +3213,19 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         this.lat = null;
         this.lng = null;
         this.draft.location_point = null;
+        if (this.marker) {
+          try {
+            this.marker.remove();
+          } catch {}
+          this.marker = null;
+        }
       }
+    }
+    if (this.quickPostLocationSuggestion) {
+      this.quickPostLocationSuggestion = {
+        ...this.quickPostLocationSuggestion,
+        isCurrentActive: this.quickPostLocationSuggestion.location.id === this.activeProviderId,
+      };
     }
     this.cdr.markForCheck();
   }
@@ -3205,6 +3267,10 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   quickPostDuplicateWarning: string | null = null;
   quickPostNotes: string | null = null;
   quickPostVenueSuggestion: string | null = null;
+  resolvingFlyerVenue = false;
+  alternativeVenueNotice: string | null = null;
+  quickPostLocationSuggestion: FlyerLocationSuggestion | null = null;
+  quickPostPricingUnselected = false;
   quickPostAttention: Record<string, { severity: 'missing' | 'confirm'; message: string; confirmable: boolean }> = {};
   private qpLastNavigatedField: string | null = null;
   private quickPostGalleryKey: string | null = null;
@@ -3278,7 +3344,14 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         confirmChip: 'Confirm',
         usingSavedBusinessLocation: 'Using your business’s saved location — change anytime for another venue.',
         venueSuggestionPrefix: 'Flyer mentions a different venue:',
-        useFlyerVenue: 'Use as address',
+        useFlyerVenue: 'Use venue & place pin',
+        resolvingFlyerVenue: 'Locating venue…',
+        altVenuePinned: 'Event venue & map pin updated — your business profile and ownership remain unchanged.',
+        altVenueAddressOnly: 'Event address updated — adjust the map pin if needed (business ownership unchanged).',
+        suggestedLocationPrefix: 'This flyer looks like:',
+        suggestedLocationMatchesActive: 'Flyer matches this location — tap Confirm before publishing.',
+        switchAndConfirmBtn: 'Switch & confirm',
+        pricingUnselectedPreview: 'Confirm pricing',
         finalReviewCheck: 'I reviewed the event details, date/time, location, and image preview before publishing.',
         finalReviewRequired: 'Please confirm that you reviewed the Quick Post details before publishing.',
         missingField: 'Not found on flyer — please enter.',
@@ -3314,7 +3387,14 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         confirmChip: 'Confirmar',
         usingSavedBusinessLocation: 'Usando la ubicación guardada de tu negocio — cámbiala si el evento es en otro lugar.',
         venueSuggestionPrefix: 'El flyer menciona otro lugar:',
-        useFlyerVenue: 'Usar como dirección',
+        useFlyerVenue: 'Usar lugar y ubicar pin',
+        resolvingFlyerVenue: 'Ubicando lugar…',
+        altVenuePinned: 'Lugar y pin del evento actualizados — tu perfil de negocio y titularidad no cambian.',
+        altVenueAddressOnly: 'Dirección del evento actualizada — ajusta el pin en el mapa si es necesario.',
+        suggestedLocationPrefix: 'Este flyer parece ser de:',
+        suggestedLocationMatchesActive: 'El flyer coincide con esta ubicación — confirma antes de publicar.',
+        switchAndConfirmBtn: 'Cambiar y confirmar',
+        pricingUnselectedPreview: 'Confirmar precio',
         finalReviewCheck: 'Revisé los detalles del evento, fecha/hora, ubicación y vista previa de la imagen antes de publicar.',
         finalReviewRequired: 'Confirma que revisaste los datos de Quick Post antes de publicar.',
         missingField: 'No aparece en el flyer — complétalo.',
@@ -3350,7 +3430,14 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         confirmChip: 'Confirmer',
         usingSavedBusinessLocation: 'Lieu enregistré de votre établissement utilisé — modifiable pour un autre lieu.',
         venueSuggestionPrefix: 'Le flyer mentionne un autre lieu :',
-        useFlyerVenue: 'Utiliser comme adresse',
+        useFlyerVenue: 'Utiliser ce lieu et placer le repère',
+        resolvingFlyerVenue: 'Localisation du lieu…',
+        altVenuePinned: 'Lieu et repère de l’événement mis à jour — votre établissement reste inchangé.',
+        altVenueAddressOnly: 'Adresse de l’événement mise à jour — ajustez le repère si besoin.',
+        suggestedLocationPrefix: 'Ce flyer semble correspondre à :',
+        suggestedLocationMatchesActive: 'Ce flyer correspond à cet établissement — confirmez avant de publier.',
+        switchAndConfirmBtn: 'Basculer et confirmer',
+        pricingUnselectedPreview: 'Confirmer le tarif',
         finalReviewCheck: 'J’ai vérifié les informations, la date/heure, le lieu et l’aperçu image avant de publier.',
         finalReviewRequired: 'Veuillez confirmer la vérification des informations Quick Post avant de publier.',
         missingField: 'Absent du flyer — veuillez renseigner.',
@@ -3428,12 +3515,38 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     this.cdr.markForCheck();
   }
 
-  applyQuickPostVenueSuggestion(): void {
-    if (!this.quickPostVenueSuggestion) return;
-    this.draft.address = this.quickPostVenueSuggestion;
-    this.quickPostVenueSuggestion = null;
+  async applyQuickPostVenueSuggestion(): Promise<void> {
+    const venue = this.quickPostVenueSuggestion;
+    if (!venue || this.resolvingFlyerVenue) return;
+    this.draft.address = venue;
     this.onFieldEdited('address');
+    this.resolvingFlyerVenue = true;
+    this.alternativeVenueNotice = null;
     this.cdr.markForCheck();
+
+    try {
+      const areaHint = this.getSelectedAreaName();
+      const match = this.locationIntelligence
+        ? await this.locationIntelligence.geocodeAddress(venue, areaHint)
+        : null;
+      if (match) {
+        this.setCoordinates(match.lat, match.lng, true);
+        const matchedArea = this.locationIntelligence?.matchDestinationArea(venue, this.availableAreas, {
+          lat: match.lat,
+          lng: match.lng,
+        });
+        if (matchedArea) {
+          this.selectedAreaId = matchedArea.id;
+        }
+        this.alternativeVenueNotice = this.qpText('altVenuePinned');
+      } else {
+        this.alternativeVenueNotice = this.qpText('altVenueAddressOnly');
+      }
+      this.quickPostVenueSuggestion = null;
+    } finally {
+      this.resolvingFlyerVenue = false;
+      this.cdr.markForCheck();
+    }
   }
 
   onQuickPostImageChanged(update: QuickPostImageUpdate): void {
@@ -3721,6 +3834,16 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
 
     // 3. Location — preserve saved business location & manually adjusted pins/addresses without extra confirmation
     this.quickPostVenueSuggestion = null;
+    this.alternativeVenueNotice = null;
+    this.quickPostLocationSuggestion =
+      this.availableLocations.length > 1
+        ? matchFlyerToOwnedLocation(
+            this.availableLocations,
+            [d.venueText, d.name, d.description],
+            this.activeProviderId,
+          )
+        : null;
+
     if (d.venueText) {
       const flyerVenue = d.venueText.trim();
       const currentAddr = (this.draft.address || '').trim();
@@ -3736,9 +3859,9 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         const matchesExisting =
           !normFlyer ||
           normFlyer === normCurrent ||
-          (normBusiness.length >= 3 && normFlyer === normBusiness);
+          (normBusiness.length >= 3 && (normFlyer === normBusiness || normFlyer.includes(normBusiness) || normBusiness.includes(normFlyer)));
         if (!matchesExisting) {
-          // Offer different flyer venue as an optional 1-tap alternative without overriding business location or pin
+          // Offer different flyer venue as an optional 1-tap alternative without overriding business location or ownership
           this.quickPostVenueSuggestion = flyerVenue;
         }
       }
@@ -3746,9 +3869,10 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       attention['address'] = { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
     }
 
-    // 4. Pricing
+    // 4. Pricing — NEVER mark an event as Free without explicit evidence from the flyer
     if (canOverwrite('pricing')) {
       if (d.priceType === 'free') {
+        this.quickPostPricingUnselected = false;
         this.draft.isFree = true;
         this.draft.contactForPrice = false;
         this.draft.price = 0;
@@ -3757,6 +3881,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
           attention['pricing'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
         }
       } else if (d.priceType === 'contact') {
+        this.quickPostPricingUnselected = false;
         this.draft.isFree = false;
         this.draft.contactForPrice = true;
         this.draft.price = 0;
@@ -3765,6 +3890,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
           attention['pricing'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
         }
       } else if (d.priceType === 'paid') {
+        this.quickPostPricingUnselected = false;
         this.draft.isFree = false;
         this.draft.contactForPrice = false;
         this.draft.price = d.price ?? undefined;
@@ -3782,8 +3908,13 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
           attention['priceUnit'] = { severity: 'confirm', message: this.qpText('priceUnitMissing'), confirmable: true };
         }
       } else {
-        // Admission not stated on flyer — highlight directly in form instead of silently assuming Free
-        attention['pricing'] = { severity: 'confirm', message: this.qpText('pricingMissing'), confirmable: true };
+        // Admission not stated on flyer (e.g. menu/drink specials only) — leave pricing UNSELECTED until owner chooses!
+        this.quickPostPricingUnselected = true;
+        this.draft.isFree = false;
+        this.draft.contactForPrice = false;
+        this.draft.price = undefined;
+        this.draft.price_unit = null;
+        attention['pricing'] = { severity: 'missing', message: this.qpText('pricingMissing'), confirmable: false };
       }
     }
 
@@ -4775,6 +4906,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       if (this.providerAddress) {
         this.draft.address = this.providerAddress;
       }
+      this.alternativeVenueNotice = null;
       this.manuallyEditedFields.delete('location');
       this.manuallyEditedFields.delete('address');
     }
@@ -4843,6 +4975,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   setPricingModel(model: 'free' | 'paid' | 'contact'): void {
+    this.quickPostPricingUnselected = false;
     if (model === 'free') {
       this.draft.isFree = true;
       this.draft.contactForPrice = false;
@@ -5330,6 +5463,12 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       return false;
     }
 
+    if (this.quickPostPricingUnselected) {
+      this.errorMessage = this.qpText('pricingMissing');
+      this.scrollToElementId('qp-field-pricing');
+      return false;
+    }
+
     const isAllDay = Boolean(this.draft.allDay);
     const isOpenEnd = !isAllDay && Boolean(this.draft.openEnd);
     const validation = validateEventForPublish({
@@ -5768,6 +5907,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   formatPreviewPrice(): string {
+    if (this.quickPostPricingUnselected) return this.qpText('pricingUnselectedPreview');
     if (this.draft.isFree) return this.i18n.t('PORTAL.LISTINGS.FREE');
     if (this.draft.contactForPrice) return this.i18n.t('PORTAL.LISTINGS.CONTACT_FOR_PRICE');
     if (this.draft.price) {
@@ -5778,6 +5918,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   formatEventDetailsPrice(): string {
+    if (this.quickPostPricingUnselected) return this.qpText('pricingUnselectedPreview');
     if (this.draft.isFree) return this.i18n.t('EVENTS.PRICING.FREE');
     if (this.draft.contactForPrice) return this.i18n.t('EVENTS.PRICING.CONTACT');
     if (this.draft.price && Number(this.draft.price) > 0) {

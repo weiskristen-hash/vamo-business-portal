@@ -1106,7 +1106,29 @@ export const esTranslations: Record<string, any> = {
       "SWITCH_CONFIRM_BTN": "Cambiar sucursal",
       "SWITCHED_TO": "Sucursal activa cambiada a {{name}}.",
       "SYNCED_OTHER_TAB": "La sucursal activa cambió a {{name}} en otra pestaña.",
-      "SWITCH_ERROR": "No se pudo cambiar de sucursal. Inténtalo de nuevo."
+      "SWITCH_ERROR": "No se pudo cambiar de sucursal. Inténtalo de nuevo.",
+      "NAV_LABEL": "Ubicaciones",
+      "MANAGE_TITLE": "Gestionar ubicaciones",
+      "MANAGE_SUBTITLE": "Cambia entre tus ubicaciones de VAMO Business, añade sucursales y revisa tu cuota compartida.",
+      "MANAGE_LINK": "Gestionar ubicaciones",
+      "SHARED_PLAN_HEADING": "Suscripción y cuota compartidas",
+      "SHARED_PLAN_NONE": "Sin suscripción activa",
+      "SHARED_QUOTA_USED": "publicadas este período (todas las ubicaciones)",
+      "EXTRA_CREDITS": "créditos adicionales",
+      "QUOTA_UNAVAILABLE": "Cuota no disponible por ahora — actualiza",
+      "ACTIVE_BADGE": "Activa",
+      "ROLE_OWNER": "Propietario",
+      "SWITCH_BTN": "Cambiar a esta ubicación",
+      "SWITCHING": "Cambiando…"
+    },
+    "QUICK_SETUP": {
+      "DUPLICATE_TITLE": "Posible negocio existente encontrado",
+      "DUPLICATE_DESC": "Ya existe un negocio similar en VAMO. Verifica que no estés creando un perfil duplicado:",
+      "FIELD_MISSING": "No encontrado — completa este campo.",
+      "FIELD_CHECK": "Completado — por favor verifica.",
+      "PIN_PLACED": "Pin colocado automáticamente según tu dirección — arrástralo para ajustar.",
+      "HOURS_EXTRACTED": "Horario de atención detectado y listo para guardar.",
+      "LOGO_READY": "Logo autorizado listo para subir ({{name}})."
     },
     "COMPLETENESS": {
       "TITLE": "Perfil completado",

@@ -3717,6 +3717,7 @@ export class BillingComponent implements OnInit, OnDestroy {
 
   private locationsService = inject(LocationsService, { optional: true });
   private locationChangeSub?: Subscription;
+  quotaLoadError = signal<boolean>(false);
 
   ngOnDestroy(): void {
     this.locationChangeSub?.unsubscribe();
@@ -3968,12 +3969,18 @@ export class BillingComponent implements OnInit, OnDestroy {
     const fallbackBase = tier === 'advanced' ? 8 : tier === 'basic' ? 4 : 1;
     const baseLimit = typeof configuredBase === 'number' && configuredBase >= 0 ? configuredBase : fallbackBase;
 
+    this.quotaLoadError.set(false);
     let extra = 0;
     let quotaProviderIds: string[] = [];
+    let quotaScopeFailed = false;
     if (typeof (this.stripeService as any).getQuotaScope === 'function') {
-      const scope = await this.stripeService.getQuotaScope().catch(() => ({ extraPosts: 0, providerIds: [] as string[] }));
-      extra = scope.extraPosts;
-      quotaProviderIds = scope.providerIds;
+      try {
+        const scope = await this.stripeService.getQuotaScope();
+        extra = scope.extraPosts;
+        quotaProviderIds = scope.providerIds;
+      } catch {
+        quotaScopeFailed = true;
+      }
     } else if (typeof (this.stripeService as any).getExtraPosts === 'function') {
       extra = await this.stripeService.getExtraPosts().catch(() => 0);
     }
@@ -3981,6 +3988,11 @@ export class BillingComponent implements OnInit, OnDestroy {
     this.basePostLimit.set(baseLimit);
     this.extraPosts.set(extra);
     this.postLimit.set(baseLimit + extra);
+
+    if (quotaScopeFailed) {
+      this.quotaLoadError.set(true);
+      return;
+    }
 
     const targetIds = Array.from(
       new Set([
@@ -4008,7 +4020,7 @@ export class BillingComponent implements OnInit, OnDestroy {
           this.postsUsed.set(publishedCount);
         }
       } catch {
-        this.postsUsed.set(0);
+        this.quotaLoadError.set(true);
       }
     }
   }

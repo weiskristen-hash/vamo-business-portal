@@ -1251,7 +1251,29 @@ export const frTranslations: Record<string, any> = {
       "SWITCH_CONFIRM_BTN": "Changer d'établissement",
       "SWITCHED_TO": "Établissement actif changé pour {{name}}.",
       "SYNCED_OTHER_TAB": "L'établissement actif a changé pour {{name}} dans un autre onglet.",
-      "SWITCH_ERROR": "Impossible de changer d'établissement. Veuillez réessayer."
+      "SWITCH_ERROR": "Impossible de changer d'établissement. Veuillez réessayer.",
+      "NAV_LABEL": "Établissements",
+      "MANAGE_TITLE": "Gérer les établissements",
+      "MANAGE_SUBTITLE": "Basculez entre vos établissements VAMO Business, ajoutez des succursales et consultez votre quota partagé.",
+      "MANAGE_LINK": "Gérer les établissements",
+      "SHARED_PLAN_HEADING": "Abonnement et quota partagés",
+      "SHARED_PLAN_NONE": "Aucun abonnement actif",
+      "SHARED_QUOTA_USED": "publiées sur la période (tous établissements)",
+      "EXTRA_CREDITS": "crédits supplémentaires",
+      "QUOTA_UNAVAILABLE": "Quota temporairement indisponible — actualisez",
+      "ACTIVE_BADGE": "Actif",
+      "ROLE_OWNER": "Propriétaire",
+      "SWITCH_BTN": "Passer à cet établissement",
+      "SWITCHING": "Changement…"
+    },
+    "QUICK_SETUP": {
+      "DUPLICATE_TITLE": "Établissement similaire détecté",
+      "DUPLICATE_DESC": "Un établissement similaire existe déjà sur VAMO. Vérifiez que vous ne créez pas de doublon :",
+      "FIELD_MISSING": "Non trouvé — veuillez renseigner ce champ.",
+      "FIELD_CHECK": "Prérempli — veuillez vérifier.",
+      "PIN_PLACED": "Repère placé automatiquement selon votre adresse — déplacez-le pour affiner.",
+      "HOURS_EXTRACTED": "Horaires d’ouverture détectés et prêts à être enregistrés.",
+      "LOGO_READY": "Logo autorisé prêt à être importé ({{name}})."
     },
     "COMPLETENESS": {
       "TITLE": "Profile Completeness",

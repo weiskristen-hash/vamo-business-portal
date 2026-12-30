@@ -604,6 +604,7 @@ export class ShellComponent implements OnInit, OnDestroy {
     else if (cleanUrl.includes('/app/insights')) this.pageTitle = 'PORTAL.SHELL.NAV_INSIGHTS';
     else if (cleanUrl.includes('/app/billing')) this.pageTitle = 'PORTAL.SHELL.NAV_BILLING';
     else if (cleanUrl.includes('/app/locations/add')) this.pageTitle = 'PORTAL.LOCATIONS.ADD_TITLE';
+    else if (cleanUrl.includes('/app/locations')) this.pageTitle = 'PORTAL.LOCATIONS.MANAGE_TITLE';
     else if (cleanUrl.includes('/app/settings')) this.pageTitle = 'PORTAL.SHELL.NAV_SETTINGS';
     else this.pageTitle = 'PORTAL.SHELL.TITLE_DEFAULT';
     this.cdr.markForCheck();

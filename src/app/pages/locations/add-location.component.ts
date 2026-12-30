@@ -16,12 +16,22 @@ import { Router, RouterModule } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessService } from '../../core/services/business.service';
 import { LocationsService } from '../../core/services/locations.service';
+import {
+  LocationIntelligenceService,
+  PotentialDuplicateBusiness,
+} from '../../core/services/location-intelligence.service';
 import { CustomerErrorService } from '../../core/services/customer-error.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { TranslatePipe } from '../../core/i18n/translate.pipe';
 import { OpeningHour, Provider } from '../../core/models/provider.model';
 import { Area } from '../../core/models/event.model';
 import { brandPrefix, nearestArea } from '../../core/models/business-location.model';
+import { environment } from '../../../environments/environment';
+import { runtimeConfig } from '../../core/config/runtime-config';
+import {
+  QuickSetupPanelComponent,
+  QuickSetupResult,
+} from '../../shared/components/quick-setup-panel/quick-setup-panel.component';
 
 /** Brand fields copied from the active location to the new branch (matching Isla-Labs-DR/vamo-app). */
 export const COPIED_LOCATION_FIELDS = [
@@ -62,12 +72,12 @@ export function isValidLocationPhone(raw: string): boolean {
 @Component({
   selector: 'app-add-location',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe, QuickSetupPanelComponent],
   template: `
     <div class="add-loc-page">
       <header class="add-loc-header">
-        <a routerLink="/app/overview" class="btn btn-ghost btn-sm add-loc-back">
-          ← {{ 'COMMON.BACK' | translate }}
+        <a routerLink="/app/locations" class="btn btn-ghost btn-sm add-loc-back">
+          ← {{ 'PORTAL.LOCATIONS.MANAGE_LINK' | translate }}
         </a>
         <h1 class="page-title">{{ 'PORTAL.LOCATIONS.ADD_TITLE' | translate }}</h1>
         <p class="page-subtitle">{{ 'PORTAL.LOCATIONS.ADD_INTRO' | translate }}</p>
@@ -107,6 +117,24 @@ export function isValidLocationPhone(raw: string): boolean {
           </div>
         </section>
 
+        <!-- Optional Quick Setup AI prefill for new branch -->
+        <app-quick-setup-panel
+          *ngIf="quickSetupAvailable"
+          mode="add-location"
+          (extracted)="applyQuickSetup($event)"
+        ></app-quick-setup-panel>
+
+        <!-- Potential Duplicate Business Warning -->
+        <div *ngIf="potentialDuplicates().length > 0" class="qs-dup-banner" role="alert" data-testid="add-loc-duplicate-warning">
+          <strong>{{ 'PORTAL.QUICK_SETUP.DUPLICATE_TITLE' | translate }}</strong>
+          <span>{{ 'PORTAL.QUICK_SETUP.DUPLICATE_DESC' | translate }}</span>
+          <ul>
+            <li *ngFor="let dup of potentialDuplicates()">
+              <strong>{{ dup.name }}</strong><span *ngIf="dup.city"> · {{ dup.city }}</span>
+            </li>
+          </ul>
+        </div>
+
         <!-- Error Banner -->
         <div *ngIf="submitError()" class="alert alert-error" role="alert">
           <span>{{ submitError() }}</span>
@@ -129,7 +157,7 @@ export function isValidLocationPhone(raw: string): boolean {
               [class.is-invalid]="touched.name && !nameValid()"
               maxlength="80"
               [(ngModel)]="name"
-              (blur)="touched.name = true"
+              (blur)="touched.name = true; checkDuplicateBusinesses()"
               (ngModelChange)="touched.name = true"
               [disabled]="saving()"
               required
@@ -529,6 +557,7 @@ export class AddLocationComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly authService = inject(AuthService);
   private readonly businessService = inject(BusinessService);
   readonly locationsService = inject(LocationsService);
+  private readonly locationIntelligence = inject(LocationIntelligenceService);
   private readonly errorService = inject(CustomerErrorService);
   private readonly i18n = inject(I18nService);
   private readonly router = inject(Router);
@@ -539,8 +568,18 @@ export class AddLocationComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly submitError = signal<string | null>(null);
   readonly searchingAddress = signal<boolean>(false);
   readonly addressSearchError = signal<string | null>(null);
+  readonly potentialDuplicates = signal<PotentialDuplicateBusiness[]>([]);
   readonly source = signal<Provider | null>(null);
   readonly areas = signal<Area[]>([]);
+
+  get quickSetupAvailable(): boolean {
+    return (
+      !environment.production &&
+      typeof window !== 'undefined' &&
+      window.location.origin === 'https://staging-business.vamo-app.com' &&
+      runtimeConfig.directusUrl === 'https://quepasa-api.c1oud7.de'
+    );
+  }
 
   readonly canAdd = computed<boolean>(() => this.locationsService.canAddLocation() && Boolean(this.source()));
 
@@ -699,22 +738,69 @@ export class AddLocationComponent implements OnInit, AfterViewInit, OnDestroy {
     this.cdr.markForCheck();
   }
 
-  async searchAddress(): Promise<void> {
+  async applyQuickSetup(result: QuickSetupResult): Promise<void> {
+    const d = result.details;
+    if (d.name) {
+      this.name = d.name;
+      this.touched.name = true;
+    }
+    if (d.address) {
+      this.address = d.address;
+      this.touched.address = true;
+    }
+    if (d.phone) {
+      this.phone = d.phone;
+      this.touched.phone = true;
+    }
+    if (d.whatsapp) {
+      const sameDigits =
+        this.phone &&
+        d.whatsapp.replace(/[^\d]/g, '') === this.phone.replace(/[^\d]/g, '');
+      this.waSameAsPhone = Boolean(sameDigits);
+      this.whatsapp = sameDigits ? '' : d.whatsapp;
+    }
+    if (d.openingHours && d.openingHours.length > 0) {
+      this.copyOpeningTimes = false;
+      this.customOpeningHours = d.openingHours.map((h: OpeningHour) => ({ ...h }));
+    }
+    const matchedArea = this.locationIntelligence.matchDestinationArea(d.destination, this.areas());
+    if (matchedArea) {
+      this.selectedAreaId = matchedArea.id;
+    }
+
+    await Promise.all([
+      d.address ? this.searchAddress(d.destination) : Promise.resolve(),
+      this.checkDuplicateBusinesses(),
+    ]);
+    this.cdr.markForCheck();
+  }
+
+  async checkDuplicateBusinesses(): Promise<void> {
+    const trimmed = this.name.trim();
+    if (trimmed.length < 3) {
+      this.potentialDuplicates.set([]);
+      return;
+    }
+    const matches = await this.locationIntelligence.findPotentialDuplicateBusinesses(trimmed, {
+      city: this.areas().find((a) => a.id === this.selectedAreaId)?.name ?? null,
+      excludeProviderId: this.source()?.id ?? null,
+    });
+    this.potentialDuplicates.set(matches);
+  }
+
+  async searchAddress(destinationHint?: string | null): Promise<void> {
     const query = this.address.trim();
     if (!query || this.searchingAddress()) return;
     this.searchingAddress.set(true);
     this.addressSearchError.set(null);
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=do&q=${encodeURIComponent(query)}`;
-      const res = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error('Geocode failed');
-      const items = (await res.json()) as Array<{ lat?: string; lon?: string }>;
-      const first = items?.[0];
-      if (!first?.lat || !first?.lon) {
+      const dest = destinationHint || this.areas().find((a) => a.id === this.selectedAreaId)?.name || null;
+      const match = await this.locationIntelligence.geocodeAddress(query, dest);
+      if (!match) {
         this.addressSearchError.set(this.i18n.t('PORTAL.LOCATIONS.ADDRESS_NOT_FOUND'));
         return;
       }
-      this.setPin(Number(first.lat), Number(first.lon));
+      this.setPin(match.lat, match.lng);
     } catch {
       this.addressSearchError.set(this.i18n.t('PORTAL.LOCATIONS.ADDRESS_NOT_FOUND'));
     } finally {

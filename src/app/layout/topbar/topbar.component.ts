@@ -140,6 +140,19 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
             </button>
           </div>
 
+          <a
+            routerLink="/app/locations"
+            (click)="dropdownOpen = false"
+            class="dropdown-item"
+            role="menuitem"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+              <circle cx="12" cy="10" r="3"></circle>
+            </svg>
+            <span>{{ 'PORTAL.LOCATIONS.MANAGE_LINK' | translate }}</span>
+          </a>
+
           <button
             *ngIf="locationsService.canAddLocation()"
             type="button"
@@ -183,6 +196,32 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
         </div>
       </div>
     </header>
+
+    <!-- Prominent Mobile / PWA Active Location Strip (always visible on <= 1023px) -->
+    <div class="mobile-location-bar" *ngIf="authService.currentUser as user" data-testid="mobile-location-bar">
+      <button
+        type="button"
+        class="mobile-location-trigger"
+        [disabled]="locationsService.switching()"
+        (click)="toggleDropdown()"
+        [attr.aria-expanded]="dropdownOpen"
+      >
+        <svg class="mobile-loc-pin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+          <circle cx="12" cy="10" r="3"></circle>
+        </svg>
+        <span class="mobile-loc-name">{{ user.provider_link?.name || ('PORTAL.SHELL.DEFAULT_BUSINESS_NAME' | translate) }}</span>
+        <span class="mobile-loc-count" *ngIf="locationsService.locationCount() > 0">
+          {{ (locationsService.locationCount() === 1 ? 'PORTAL.LOCATIONS.COUNT_ONE' : 'PORTAL.LOCATIONS.COUNT_PLURAL') | translate: { count: locationsService.locationCount() } }}
+        </span>
+        <svg class="chevron-icon" [class.rotated]="dropdownOpen" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+      <a routerLink="/app/locations" class="mobile-loc-manage-link">
+        {{ 'PORTAL.LOCATIONS.NAV_LABEL' | translate }}
+      </a>
+    </div>
   `,
   styles: [`
     .topbar {
@@ -573,6 +612,10 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
       color: #ef4444;
     }
 
+    .mobile-location-bar {
+      display: none;
+    }
+
     @media (max-width: 1023px) {
       .topbar {
         padding: 0 14px;
@@ -592,6 +635,60 @@ import { TranslatePipe } from '../../core/i18n/translate.pipe';
       .business-pill {
         padding: 4px 6px 4px 4px;
         gap: 6px;
+      }
+      .mobile-location-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 14px;
+        background: var(--vamo-surface-subtle, #f8fafc);
+        border-bottom: 1px solid var(--vamo-border);
+      }
+      .mobile-location-trigger {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex: 1;
+        background: #ffffff;
+        border: 1px solid var(--vamo-border);
+        border-radius: 999px;
+        padding: 5px 10px;
+        color: var(--vamo-text);
+        font-family: inherit;
+        cursor: pointer;
+        text-align: left;
+      }
+      .mobile-loc-pin {
+        color: var(--vamo-primary, #8070C0);
+        flex-shrink: 0;
+      }
+      .mobile-loc-name {
+        font-size: 0.8rem;
+        font-weight: 700;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex: 1;
+      }
+      .mobile-loc-count {
+        font-size: 0.7rem;
+        font-weight: 700;
+        color: var(--vamo-primary, #8070C0);
+        background: var(--vamo-purple-light, rgba(128, 112, 192, 0.12));
+        padding: 1px 7px;
+        border-radius: 999px;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .mobile-loc-manage-link {
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: var(--vamo-pink, #F93CAD);
+        text-decoration: none;
+        white-space: nowrap;
+        padding: 4px 6px;
       }
     }
   `],

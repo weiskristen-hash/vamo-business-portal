@@ -11,6 +11,9 @@
     "build:staging": "ng build --configuration staging"
   },
   "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "dependencies": {
     "@angular/common": "^21.2.0",
     "@angular/compiler": "^21.2.0",
