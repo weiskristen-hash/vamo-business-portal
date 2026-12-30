@@ -1,5 +1,9 @@
 import { Component, OnInit, AfterViewInit, OnDestroy, ViewChild, ElementRef, HostListener, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { QuickPostComponent, QuickPostImageUpdate, QuickPostSelection } from '../quick-post/quick-post.component';
+import { environment } from '../../../../environments/environment';
+import { runtimeConfig } from '../../../core/config/runtime-config';
+import { FlyerDateResolution, FlyerDetails } from '../../../core/quick-post/flyer-contract';
 import { RouterModule, Router, ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
@@ -51,9 +55,9 @@ export interface EditorGalleryItem {
 @Component({
   selector: 'app-listing-editor',
   standalone: true,
-  imports: [CommonModule, RouterModule, FormsModule, TranslatePipe, FitImageComponent, InfoPopoverComponent, ImageEditorComponent],
+  imports: [CommonModule, RouterModule, FormsModule, TranslatePipe, FitImageComponent, InfoPopoverComponent, ImageEditorComponent, QuickPostComponent],
   template: `
-    <div class="editor-page">
+    <div class="editor-page" [class.editor-page--has-qp-nav]="showQuickPostFloatingNav">
       <!-- Top Navigation & Action Header -->
       <header class="editor-header">
         <div class="header-left">
@@ -152,6 +156,55 @@ export interface EditorGalleryItem {
       <div class="editor-grid" *ngIf="!loadingInitial">
         <!-- Form Column (Left) -->
         <main class="editor-form-col">
+          <app-quick-post
+            *ngIf="quickPostAvailable"
+            [today]="minStartDate"
+            [providerName]="providerName"
+            (selected)="applyQuickPost($event)"
+            (imageChanged)="onQuickPostImageChanged($event)"
+          ></app-quick-post>
+
+          <!-- Quick Post Overwrite Confirmation (protects manually entered fields) -->
+          <div *ngIf="pendingQuickPostOverwrite as pending" id="qp-overwrite-banner" class="qp-ed-banner qp-ed-banner--conflict" role="alert">
+            <strong>{{ qpText('overwriteTitle') }}</strong>
+            <span>{{ qpText('overwriteBody') }} ({{ pending.conflictLabels }})</span>
+            <div class="qp-ed-banner-actions">
+              <button type="button" class="btn btn-primary btn-sm" (click)="confirmQuickPostOverwrite('merge')">
+                {{ qpText('keepMyEdits') }}
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" (click)="confirmQuickPostOverwrite('replace')">
+                {{ qpText('replaceAll') }}
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" (click)="cancelQuickPostOverwrite()">
+                {{ 'PORTAL.COMMON.CANCEL' | translate }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Quick Post Duplicate Warning -->
+          <div *ngIf="quickPostDuplicateWarning" class="qp-ed-banner qp-ed-banner--danger" role="alert">
+            <strong>{{ qpText('duplicateTitle') }}</strong>
+            <span>{{ quickPostDuplicateWarning }}</span>
+          </div>
+
+          <!-- Quick Post Direct-Fill Status Banner -->
+          <div
+            *ngIf="quickPostApplied"
+            id="qp-status-banner"
+            class="qp-ed-banner"
+            [class.qp-ed-banner--ready]="quickPostAttentionCount === 0"
+            role="status"
+          >
+            <div class="qp-ed-banner-row">
+              <div>
+                <strong>
+                  {{ quickPostAttentionCount > 0 ? qpAttentionSummary() : qpText('allClearTitle') }}
+                </strong>
+                <div *ngIf="quickPostNotes">{{ quickPostNotes }}</div>
+              </div>
+            </div>
+          </div>
+
           <!-- SECTION 1: Basics -->
           <section class="form-section card">
             <div class="section-header">
@@ -164,7 +217,11 @@ export interface EditorGalleryItem {
 
             <div class="form-body">
               <!-- Title -->
-              <div class="form-group">
+              <div
+                class="form-group"
+                [class.qp-ed-field--missing]="qpFieldSeverity('name') === 'missing'"
+                [class.qp-ed-field--confirm]="qpFieldSeverity('name') === 'confirm'"
+              >
                 <div class="field-label-row">
                   <label for="event-name" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.NAME_LABEL' | translate }}</label>
                   <app-info-popover
@@ -184,10 +241,14 @@ export interface EditorGalleryItem {
                   class="form-control"
                   [placeholder]="'PORTAL.EVENT_EDITOR.NAME_PLACEHOLDER' | translate"
                   [(ngModel)]="draft.name"
-                  (ngModelChange)="markDirty()"
+                  (ngModelChange)="onFieldEdited('name')"
                   maxlength="100"
                   required
                 />
+                <div *ngIf="quickPostAttention['name'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                  <span>{{ flag.message }}</span>
+                  <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('name')">✓ {{ qpText('confirmChip') }}</button>
+                </div>
                 <div class="field-footer">
                   <span class="form-hint">{{ 'PORTAL.EVENT_EDITOR.NAME_HINT' | translate }}</span>
                   <span class="char-count">{{ (draft.name || '').length }}/100</span>
@@ -195,9 +256,18 @@ export interface EditorGalleryItem {
               </div>
 
               <!-- Category -->
-              <div class="form-group">
+              <div
+                id="qp-field-category"
+                class="form-group"
+                [class.qp-ed-field--missing]="qpFieldSeverity('category') === 'missing'"
+                [class.qp-ed-field--confirm]="qpFieldSeverity('category') === 'confirm'"
+              >
                 <label class="form-label required">{{ 'PORTAL.EVENT_EDITOR.CATEGORY_LABEL' | translate }}</label>
                 <p class="form-hint category-subheadline">{{ 'PORTAL.EVENT_EDITOR.CATEGORY_HINT' | translate }}</p>
+                <div *ngIf="quickPostAttention['category'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                  <span>{{ flag.message }}</span>
+                  <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('category')">✓ {{ qpText('confirmChip') }}</button>
+                </div>
                 <div class="category-grid">
                   <div
                     *ngFor="let cat of categories"
@@ -241,7 +311,11 @@ export interface EditorGalleryItem {
               </div>
 
               <!-- Description -->
-              <div class="form-group">
+              <div
+                class="form-group"
+                [class.qp-ed-field--missing]="qpFieldSeverity('description') === 'missing'"
+                [class.qp-ed-field--confirm]="qpFieldSeverity('description') === 'confirm'"
+              >
                 <div class="field-label-row">
                   <label for="event-desc" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.DESC_LABEL' | translate }}</label>
                   <app-info-popover
@@ -264,6 +338,10 @@ export interface EditorGalleryItem {
                   (ngModelChange)="onDescriptionChange($event)"
                   [disabled]="isPastEvent"
                 ></textarea>
+                <div *ngIf="quickPostAttention['description'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                  <span>{{ flag.message }}</span>
+                  <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('description')">✓ {{ qpText('confirmChip') }}</button>
+                </div>
                 <div class="field-footer">
                   <span class="form-hint">{{ 'PORTAL.EVENT_EDITOR.DESC_HINT' | translate }}</span>
                   <span class="char-count">{{ (draft.description || '').length }} {{ 'PORTAL.EVENT_EDITOR.CHARS' | translate }}</span>
@@ -466,7 +544,11 @@ export interface EditorGalleryItem {
               <!-- SINGLE MODE: Date Pickers -->
               <div *ngIf="draft.mode === 'single'" class="single-mode-fields">
                 <div class="form-row">
-                  <div class="form-group flex-1">
+                  <div
+                    class="form-group flex-1"
+                    [class.qp-ed-field--missing]="qpFieldSeverity('startDate') === 'missing'"
+                    [class.qp-ed-field--confirm]="qpFieldSeverity('startDate') === 'confirm'"
+                  >
                     <label for="start-date" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.START_DATE_LABEL' | translate }}</label>
                     <input
                       id="start-date"
@@ -478,6 +560,10 @@ export interface EditorGalleryItem {
                       (ngModelChange)="onStartDateChange()"
                       required
                     />
+                    <div *ngIf="quickPostAttention['startDate'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                      <span>{{ flag.message }}</span>
+                      <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('startDate')">✓ {{ qpText('confirmChip') }}</button>
+                    </div>
                     <div *ngIf="scheduleErrors['startDate']" class="field-inline-error">
                       {{ scheduleErrors['startDate'] | translate }}
                     </div>
@@ -517,7 +603,13 @@ export interface EditorGalleryItem {
               </div>
 
               <!-- RECURRING MODE: Weekdays Picker -->
-              <div *ngIf="draft.mode === 'recurring'" class="recurring-mode-fields">
+              <div
+                *ngIf="draft.mode === 'recurring'"
+                id="qp-field-recurring"
+                class="recurring-mode-fields"
+                [class.qp-ed-field--missing]="qpFieldSeverity('recurring') === 'missing'"
+                [class.qp-ed-field--confirm]="qpFieldSeverity('recurring') === 'confirm'"
+              >
                 <label class="form-label required">{{ 'PORTAL.EVENT_EDITOR.WEEKDAYS_LABEL' | translate }}</label>
                 <p class="form-hint">{{ 'PORTAL.EVENT_EDITOR.WEEKDAYS_HINT' | translate }}</p>
                 <div class="weekday-pill-grid">
@@ -531,6 +623,10 @@ export interface EditorGalleryItem {
                   >
                     {{ 'EVENTS.RECURRING.DAYS.' + day.key | translate }}
                   </button>
+                </div>
+                <div *ngIf="quickPostAttention['recurring'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                  <span>{{ flag.message }}</span>
+                  <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('recurring')">✓ {{ qpText('confirmChip') }}</button>
                 </div>
                 <div *ngIf="scheduleErrors['recurring']" class="field-inline-error">
                   {{ scheduleErrors['recurring'] | translate }}
@@ -553,7 +649,11 @@ export interface EditorGalleryItem {
                 </div>
 
                 <div *ngIf="!draft.allDay" class="time-inputs-row">
-                  <div class="form-group flex-1">
+                  <div
+                    class="form-group flex-1"
+                    [class.qp-ed-field--missing]="qpFieldSeverity('from') === 'missing'"
+                    [class.qp-ed-field--confirm]="qpFieldSeverity('from') === 'confirm'"
+                  >
                     <label for="time-from" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.START_TIME_LABEL' | translate }}</label>
                     <input
                       id="time-from"
@@ -564,12 +664,21 @@ export interface EditorGalleryItem {
                       (ngModelChange)="onTimeChange()"
                       required
                     />
+                    <div *ngIf="quickPostAttention['from'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                      <span>{{ flag.message }}</span>
+                      <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('from')">✓ {{ qpText('confirmChip') }}</button>
+                    </div>
                     <div *ngIf="scheduleErrors['from']" class="field-inline-error">
                       {{ scheduleErrors['from'] | translate }}
                     </div>
                   </div>
 
-                  <div class="form-group flex-1" *ngIf="!draft.openEnd">
+                  <div
+                    class="form-group flex-1"
+                    *ngIf="!draft.openEnd"
+                    [class.qp-ed-field--missing]="qpFieldSeverity('to') === 'missing'"
+                    [class.qp-ed-field--confirm]="qpFieldSeverity('to') === 'confirm'"
+                  >
                     <label for="time-to" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.END_TIME_LABEL' | translate }}</label>
                     <input
                       id="time-to"
@@ -580,6 +689,10 @@ export interface EditorGalleryItem {
                       (ngModelChange)="onTimeChange()"
                       required
                     />
+                    <div *ngIf="quickPostAttention['to'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                      <span>{{ flag.message }}</span>
+                      <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('to')">✓ {{ qpText('confirmChip') }}</button>
+                    </div>
                     <div *ngIf="scheduleErrors['to']" class="field-inline-error">
                       {{ scheduleErrors['to'] | translate }}
                     </div>
@@ -632,7 +745,11 @@ export interface EditorGalleryItem {
               </div>
 
               <!-- Address Field -->
-              <div class="form-group">
+              <div
+                class="form-group"
+                [class.qp-ed-field--missing]="qpFieldSeverity('address') === 'missing'"
+                [class.qp-ed-field--confirm]="qpFieldSeverity('address') === 'confirm'"
+              >
                 <label for="event-address" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.ADDRESS_LABEL' | translate }}</label>
                 <input
                   id="event-address"
@@ -640,9 +757,23 @@ export interface EditorGalleryItem {
                   class="form-control"
                   [placeholder]="'PORTAL.EVENT_EDITOR.ADDRESS_PLACEHOLDER' | translate"
                   [(ngModel)]="draft.address"
-                  (ngModelChange)="markDirty()"
+                  (ngModelChange)="onFieldEdited('address')"
                   required
                 />
+                <span *ngIf="isUsingSavedBusinessLocation" class="form-hint">
+                  {{ qpText('usingSavedBusinessLocation') }}
+                </span>
+                <div *ngIf="quickPostVenueSuggestion" class="qp-ed-venue-chip">
+                  <span>{{ qpText('venueSuggestionPrefix') }} <strong>{{ quickPostVenueSuggestion }}</strong></span>
+                  <button type="button" class="qp-ed-confirm-chip" (click)="applyQuickPostVenueSuggestion()">
+                    {{ qpText('useFlyerVenue') }}
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm" (click)="quickPostVenueSuggestion = null">✕</button>
+                </div>
+                <div *ngIf="quickPostAttention['address'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                  <span>{{ flag.message }}</span>
+                  <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('address')">✓ {{ qpText('confirmChip') }}</button>
+                </div>
               </div>
 
               <!-- Interactive Visual Map & Pin Location Picker -->
@@ -785,36 +916,51 @@ export interface EditorGalleryItem {
 
             <div class="form-body">
               <!-- Pricing Model Buttons -->
-              <div class="pricing-model-selector">
-                <button
-                  type="button"
-                  class="pricing-tab-btn"
-                  [class.active]="draft.isFree"
-                  (click)="setPricingModel('free')"
-                >
-                  {{ 'PORTAL.EVENT_EDITOR.FREE_TAB' | translate }}
-                </button>
-                <button
-                  type="button"
-                  class="pricing-tab-btn"
-                  [class.active]="!draft.isFree && !draft.contactForPrice"
-                  (click)="setPricingModel('paid')"
-                >
-                  {{ 'PORTAL.EVENT_EDITOR.PAID_TAB' | translate }}
-                </button>
-                <button
-                  type="button"
-                  class="pricing-tab-btn"
-                  [class.active]="draft.contactForPrice"
-                  (click)="setPricingModel('contact')"
-                >
-                  {{ 'PORTAL.EVENT_EDITOR.CONTACT_TAB' | translate }}
-                </button>
+              <div
+                id="qp-field-pricing"
+                class="form-group"
+                [class.qp-ed-field--missing]="qpFieldSeverity('pricing') === 'missing'"
+                [class.qp-ed-field--confirm]="qpFieldSeverity('pricing') === 'confirm'"
+              >
+                <div class="pricing-model-selector">
+                  <button
+                    type="button"
+                    class="pricing-tab-btn"
+                    [class.active]="draft.isFree"
+                    (click)="setPricingModel('free')"
+                  >
+                    {{ 'PORTAL.EVENT_EDITOR.FREE_TAB' | translate }}
+                  </button>
+                  <button
+                    type="button"
+                    class="pricing-tab-btn"
+                    [class.active]="!draft.isFree && !draft.contactForPrice"
+                    (click)="setPricingModel('paid')"
+                  >
+                    {{ 'PORTAL.EVENT_EDITOR.PAID_TAB' | translate }}
+                  </button>
+                  <button
+                    type="button"
+                    class="pricing-tab-btn"
+                    [class.active]="draft.contactForPrice"
+                    (click)="setPricingModel('contact')"
+                  >
+                    {{ 'PORTAL.EVENT_EDITOR.CONTACT_TAB' | translate }}
+                  </button>
+                </div>
+                <div *ngIf="quickPostAttention['pricing'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                  <span>{{ flag.message }}</span>
+                  <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('pricing')">✓ {{ qpText('confirmChip') }}</button>
+                </div>
               </div>
 
               <!-- Price & Currency Inputs when Paid -->
               <div *ngIf="!draft.isFree && !draft.contactForPrice" class="form-row mt-3">
-                <div class="form-group flex-1">
+                <div
+                  class="form-group flex-1"
+                  [class.qp-ed-field--missing]="qpFieldSeverity('price') === 'missing'"
+                  [class.qp-ed-field--confirm]="qpFieldSeverity('price') === 'confirm'"
+                >
                   <label for="price-input" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.PRICE_LABEL' | translate }}</label>
                   <input
                     id="price-input"
@@ -824,26 +970,45 @@ export interface EditorGalleryItem {
                     class="form-control"
                     placeholder="0.00"
                     [(ngModel)]="draft.price"
-                    (ngModelChange)="markDirty()"
+                    (ngModelChange)="onFieldEdited('price')"
                     required
                   />
+                  <div *ngIf="quickPostAttention['price'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                    <span>{{ flag.message }}</span>
+                    <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('price')">✓ {{ qpText('confirmChip') }}</button>
+                  </div>
                 </div>
-                <div class="form-group" style="width: 130px;">
+                <div
+                  class="form-group"
+                  style="width: 130px;"
+                  [class.qp-ed-field--missing]="qpFieldSeverity('currency') === 'missing'"
+                  [class.qp-ed-field--confirm]="qpFieldSeverity('currency') === 'confirm'"
+                >
                   <label for="currency-select" class="form-label required">{{ 'PORTAL.EVENT_EDITOR.CURRENCY_LABEL' | translate }}</label>
                   <select
                     id="currency-select"
                     class="form-select"
                     [(ngModel)]="draft.currency"
-                    (ngModelChange)="markDirty()"
+                    (ngModelChange)="onFieldEdited('currency')"
                   >
                     <option value="USD">USD ($)</option>
                     <option value="DOP">DOP ($)</option>
                   </select>
+                  <div *ngIf="quickPostAttention['currency'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                    <span>{{ flag.message }}</span>
+                    <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('currency')">✓ {{ qpText('confirmChip') }}</button>
+                  </div>
                 </div>
               </div>
 
               <!-- Price Unit Selector when Paid (matches VAMO mobile app) -->
-              <div *ngIf="!draft.isFree && !draft.contactForPrice" class="form-group mt-3">
+              <div
+                *ngIf="!draft.isFree && !draft.contactForPrice"
+                id="qp-field-price-unit"
+                class="form-group mt-3"
+                [class.qp-ed-field--missing]="qpFieldSeverity('priceUnit') === 'missing'"
+                [class.qp-ed-field--confirm]="qpFieldSeverity('priceUnit') === 'confirm'"
+              >
                 <label class="form-label" id="price-unit-label">{{ 'EVENTS.PRICING.UNIT_LABEL' | translate }}</label>
                 <div class="price-unit-selector" role="group" aria-labelledby="price-unit-label">
                   <button
@@ -858,6 +1023,10 @@ export interface EditorGalleryItem {
                   >
                     {{ 'EVENTS.PRICING.UNIT.' + unit.toUpperCase() | translate }}
                   </button>
+                </div>
+                <div *ngIf="quickPostAttention['priceUnit'] as flag" class="qp-ed-flag" [ngClass]="'qp-ed-flag--' + flag.severity">
+                  <span>{{ flag.message }}</span>
+                  <button *ngIf="flag.confirmable" type="button" class="qp-ed-confirm-chip" (click)="confirmQuickPostField('priceUnit')">✓ {{ qpText('confirmChip') }}</button>
                 </div>
               </div>
 
@@ -904,6 +1073,14 @@ export interface EditorGalleryItem {
               </div>
             </div>
           </section>
+
+          <!-- Single Final Review Confirmation for Quick Post -->
+          <div *ngIf="quickPostApplied && !isPastEvent" id="qp-final-review" class="qp-ed-final-review">
+            <label class="qp-ed-final-check">
+              <input type="checkbox" [(ngModel)]="quickPostReviewConfirmed" />
+              <span>{{ qpText('finalReviewCheck') }}</span>
+            </label>
+          </div>
 
           <!-- Bottom Error Banner if save failed -->
           <div *ngIf="errorMessage" class="alert alert-danger mt-3" role="alert">
@@ -1368,6 +1545,27 @@ export interface EditorGalleryItem {
         (applied)="onImageEditorApplied($event)"
         (cancelled)="onImageEditorCancelled()"
       ></app-image-editor>
+
+      <!-- Compact Floating Review Navigation Control (explicit tap-only navigation through unresolved fields) -->
+      <div
+        *ngIf="showQuickPostFloatingNav"
+        id="qp-floating-nav"
+        class="qp-floating-nav"
+        role="region"
+        [attr.aria-label]="qpFloatingNavCountLabel()"
+      >
+        <span class="qp-floating-nav-dot" aria-hidden="true"></span>
+        <span class="qp-floating-nav-count">{{ qpFloatingNavCountLabel() }}</span>
+        <button
+          type="button"
+          id="qp-floating-next-btn"
+          class="qp-floating-nav-btn"
+          (click)="scrollToNextQuickPostAttention()"
+        >
+          <span>{{ qpText('nextBtn') }}</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
 
       <!-- Discard Changes Modal Dialog -->
       <div *ngIf="showCancelConfirmModal" class="modal-backdrop" role="dialog" aria-modal="true">
@@ -2771,6 +2969,669 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   showCancelConfirmModal = false;
   pendingExitTarget: 'listings' | 'promotions' = 'listings';
 
+  /** Strictly limited to the named staging site and fixed development backend. */
+  get quickPostAvailable(): boolean {
+    return !environment.production && typeof window !== 'undefined'
+      && window.location.origin === 'https://staging-business.vamo-app.com'
+      && runtimeConfig.directusUrl === 'https://quepasa-api.c1oud7.de'
+      && !this.loadingInitial && !this.isEditMode && !this.eventId && !this.submitting;
+  }
+
+  // Quick Post Direct Auto-Population State
+  quickPostApplied = false;
+  quickPostReviewConfirmed = false;
+  quickPostDuplicateWarning: string | null = null;
+  quickPostNotes: string | null = null;
+  quickPostVenueSuggestion: string | null = null;
+  quickPostAttention: Record<string, { severity: 'missing' | 'confirm'; message: string; confirmable: boolean }> = {};
+  private qpLastNavigatedField: string | null = null;
+  private quickPostGalleryKey: string | null = null;
+  private manuallyEditedFields = new Set<string>();
+  pendingQuickPostOverwrite: {
+    selection: QuickPostSelection;
+    conflictFields: string[];
+    conflictLabels: string;
+  } | null = null;
+
+  private readonly qpFieldOrder = [
+    'name',
+    'category',
+    'description',
+    'startDate',
+    'recurring',
+    'from',
+    'to',
+    'address',
+    'pricing',
+    'price',
+    'currency',
+    'priceUnit',
+  ] as const;
+
+  private readonly qpFieldElementIds: Record<string, string> = {
+    name: 'event-name',
+    category: 'qp-field-category',
+    description: 'event-desc',
+    startDate: 'start-date',
+    recurring: 'qp-field-recurring',
+    from: 'time-from',
+    to: 'time-to',
+    address: 'event-address',
+    pricing: 'qp-field-pricing',
+    price: 'price-input',
+    currency: 'currency-select',
+    priceUnit: 'qp-field-price-unit',
+  };
+
+  get quickPostAttentionCount(): number {
+    return Object.keys(this.quickPostAttention).length;
+  }
+
+  get showQuickPostFloatingNav(): boolean {
+    return (
+      this.quickPostApplied &&
+      this.quickPostAttentionCount > 0 &&
+      !this.pendingQuickPostOverwrite &&
+      !this.isPastEvent &&
+      !this.activeImageEditor &&
+      !this.showCancelConfirmModal
+    );
+  }
+
+  qpFieldSeverity(field: string): 'missing' | 'confirm' | null {
+    return this.quickPostAttention[field]?.severity ?? null;
+  }
+
+  qpText(key: string): string {
+    const lang = this.i18n.lang();
+    const copy: Record<'en' | 'es' | 'fr', Record<string, string>> = {
+      en: {
+        overwriteTitle: 'Keep your existing edits?',
+        overwriteBody: 'You already edited some fields in this form',
+        keepMyEdits: 'Keep my edits & fill empty',
+        replaceAll: 'Replace with flyer details',
+        duplicateTitle: 'Possible duplicate event',
+        allClearTitle: 'Flyer details filled — ready for final review',
+        nextBtn: 'Next',
+        confirmChip: 'Confirm',
+        usingSavedBusinessLocation: 'Using your business’s saved location — change anytime for another venue.',
+        venueSuggestionPrefix: 'Flyer mentions a different venue:',
+        useFlyerVenue: 'Use as address',
+        finalReviewCheck: 'I reviewed the event details, date/time, location, and image preview before publishing.',
+        finalReviewRequired: 'Please confirm that you reviewed the Quick Post details before publishing.',
+        missingField: 'Not found on flyer — please enter.',
+        uncertainField: 'Please double-check against your flyer.',
+        pricingMissing: 'Admission was not stated on the flyer — please confirm Free, Paid, or Contact.',
+        priceMissing: 'Paid event detected — please enter the exact price.',
+        currencyMissing: 'Please confirm USD or DOP.',
+        priceUnitMissing: 'Please confirm what the price covers.',
+        overnightHint: 'Overnight event detected — please verify end date & time.',
+        recurringConfirm: 'Recurring schedule detected — please confirm weekdays.',
+        recurringMissing: 'Recurring event mentioned without days — please select weekdays.',
+        dateExpired: 'This flyer date is in the past — please update it.',
+        dateConflict: 'Weekday and date on the flyer do not match — please verify.',
+        dateAmbiguous: 'Date on the flyer is ambiguous — please select the exact date.',
+        dateInferredPrefix: 'Suggested from flyer',
+        dateConfirmSuffix: '— please confirm.',
+        fieldName: 'Title',
+        fieldCategory: 'Category',
+        fieldDescription: 'Description',
+        fieldDate: 'Date',
+        fieldTime: 'Time',
+        fieldAddress: 'Address',
+        fieldPricing: 'Pricing',
+      },
+      es: {
+        overwriteTitle: '¿Conservar los datos que ya ingresaste?',
+        overwriteBody: 'Ya editaste algunos campos del formulario',
+        keepMyEdits: 'Conservar mis cambios y llenar vacíos',
+        replaceAll: 'Reemplazar con datos del flyer',
+        duplicateTitle: 'Posible evento duplicado',
+        allClearTitle: 'Formulario completado desde el flyer — listo para revisar',
+        nextBtn: 'Siguiente',
+        confirmChip: 'Confirmar',
+        usingSavedBusinessLocation: 'Usando la ubicación guardada de tu negocio — cámbiala si el evento es en otro lugar.',
+        venueSuggestionPrefix: 'El flyer menciona otro lugar:',
+        useFlyerVenue: 'Usar como dirección',
+        finalReviewCheck: 'Revisé los detalles del evento, fecha/hora, ubicación y vista previa de la imagen antes de publicar.',
+        finalReviewRequired: 'Confirma que revisaste los datos de Quick Post antes de publicar.',
+        missingField: 'No aparece en el flyer — complétalo.',
+        uncertainField: 'Verifica este dato con tu flyer.',
+        pricingMissing: 'El flyer no indica entrada — confirma si es Gratis, De pago o Consultar.',
+        priceMissing: 'Evento de pago detectado — ingresa el precio exacto.',
+        currencyMissing: 'Confirma si es USD o DOP.',
+        priceUnitMissing: 'Confirma qué cubre el precio.',
+        overnightHint: 'Evento nocturno detectado — verifica la fecha y hora de fin.',
+        recurringConfirm: 'Evento recurrente detectado — confirma los días.',
+        recurringMissing: 'Evento recurrente sin días específicos — selecciona los días.',
+        dateExpired: 'La fecha del flyer ya pasó — actualízala.',
+        dateConflict: 'El día y la fecha del flyer no coinciden — verifícalo.',
+        dateAmbiguous: 'La fecha del flyer es ambigua — selecciona la fecha exacta.',
+        dateInferredPrefix: 'Sugerida del flyer',
+        dateConfirmSuffix: '— por favor confirma.',
+        fieldName: 'Título',
+        fieldCategory: 'Categoría',
+        fieldDescription: 'Descripción',
+        fieldDate: 'Fecha',
+        fieldTime: 'Horario',
+        fieldAddress: 'Dirección',
+        fieldPricing: 'Precio',
+      },
+      fr: {
+        overwriteTitle: 'Conserver vos saisies existantes ?',
+        overwriteBody: 'Vous avez déjà modifié certains champs du formulaire',
+        keepMyEdits: 'Garder mes saisies et compléter',
+        replaceAll: 'Remplacer par le flyer',
+        duplicateTitle: 'Doublon potentiel',
+        allClearTitle: 'Formulaire rempli depuis le flyer — prêt à vérifier',
+        nextBtn: 'Suivant',
+        confirmChip: 'Confirmer',
+        usingSavedBusinessLocation: 'Lieu enregistré de votre établissement utilisé — modifiable pour un autre lieu.',
+        venueSuggestionPrefix: 'Le flyer mentionne un autre lieu :',
+        useFlyerVenue: 'Utiliser comme adresse',
+        finalReviewCheck: 'J’ai vérifié les informations, la date/heure, le lieu et l’aperçu image avant de publier.',
+        finalReviewRequired: 'Veuillez confirmer la vérification des informations Quick Post avant de publier.',
+        missingField: 'Absent du flyer — veuillez renseigner.',
+        uncertainField: 'Veuillez vérifier avec votre flyer.',
+        pricingMissing: 'Tarif non indiqué sur le flyer — confirmez Gratuit, Payant ou Sur demande.',
+        priceMissing: 'Événement payant — veuillez saisir le prix exact.',
+        currencyMissing: 'Veuillez confirmer USD ou DOP.',
+        priceUnitMissing: 'Veuillez confirmer l’unité de prix.',
+        overnightHint: 'Événement nocturne détecté — vérifiez la date et l’heure de fin.',
+        recurringConfirm: 'Événement récurrent détecté — confirmez les jours.',
+        recurringMissing: 'Événement récurrent sans jours précis — sélectionnez les jours.',
+        dateExpired: 'La date du flyer est passée — veuillez la mettre à jour.',
+        dateConflict: 'Le jour et la date du flyer ne correspondent pas — vérifiez.',
+        dateAmbiguous: 'La date du flyer est ambiguë — sélectionnez la date exacte.',
+        dateInferredPrefix: 'Suggérée depuis le flyer',
+        dateConfirmSuffix: '— merci de confirmer.',
+        fieldName: 'Titre',
+        fieldCategory: 'Catégorie',
+        fieldDescription: 'Description',
+        fieldDate: 'Date',
+        fieldTime: 'Horaire',
+        fieldAddress: 'Adresse',
+        fieldPricing: 'Tarif',
+      },
+    };
+    return copy[lang]?.[key] ?? copy.en[key] ?? key;
+  }
+
+  qpFloatingNavCountLabel(): string {
+    const count = this.quickPostAttentionCount;
+    const lang = this.i18n.lang();
+    if (lang === 'es') {
+      return count === 1 ? '1 campo por revisar' : `${count} campos por revisar`;
+    }
+    if (lang === 'fr') {
+      return count === 1 ? '1 champ à vérifier' : `${count} champs à vérifier`;
+    }
+    return count === 1 ? '1 field to review' : `${count} fields to review`;
+  }
+
+  qpAttentionSummary(): string {
+    const count = this.quickPostAttentionCount;
+    const lang = this.i18n.lang();
+    if (lang === 'es') {
+      return count === 1
+        ? '1 campo requiere tu confirmación abajo'
+        : `${count} campos requieren tu confirmación abajo`;
+    }
+    if (lang === 'fr') {
+      return count === 1
+        ? '1 champ à vérifier ci-dessous'
+        : `${count} champs à vérifier ci-dessous`;
+    }
+    return count === 1
+      ? '1 field needs your attention below'
+      : `${count} fields need your attention below`;
+  }
+
+  onFieldEdited(field: string): void {
+    this.manuallyEditedFields.add(field);
+    this.clearQuickPostAttention(field);
+    this.markDirty();
+  }
+
+  clearQuickPostAttention(field: string): void {
+    if (this.quickPostAttention[field]) {
+      const next = { ...this.quickPostAttention };
+      delete next[field];
+      this.quickPostAttention = next;
+    }
+  }
+
+  confirmQuickPostField(field: string): void {
+    this.clearQuickPostAttention(field);
+    this.cdr.markForCheck();
+  }
+
+  applyQuickPostVenueSuggestion(): void {
+    if (!this.quickPostVenueSuggestion) return;
+    this.draft.address = this.quickPostVenueSuggestion;
+    this.quickPostVenueSuggestion = null;
+    this.onFieldEdited('address');
+    this.cdr.markForCheck();
+  }
+
+  onQuickPostImageChanged(update: QuickPostImageUpdate): void {
+    const preservedOriginal = update.originalFile || update.file;
+    const newUrl = URL.createObjectURL(update.file);
+    const existingIdx = this.quickPostGalleryKey
+      ? this._galleryItems.findIndex((g) => g.key === this.quickPostGalleryKey)
+      : -1;
+
+    if (existingIdx >= 0) {
+      const prev = this._galleryItems[existingIdx];
+      if (this.selectedPreviewImageUrl === prev.url) {
+        this.selectedPreviewImageUrl = newUrl;
+      }
+      if (prev.url && prev.url.startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev.url); } catch {}
+      }
+      const next = [...this._galleryItems];
+      next[existingIdx] = {
+        ...prev,
+        file: update.file,
+        original: preservedOriginal,
+        fit: update.imageMode === 'manual_crop' ? 'crop' : 'full',
+        url: newUrl,
+      };
+      this._galleryItems = next;
+    } else {
+      const key = 'new-' + (++this.nextGalleryKeySeq);
+      this.quickPostGalleryKey = key;
+      this._galleryItems.unshift({
+        key,
+        kind: 'new',
+        file: update.file,
+        original: preservedOriginal,
+        fit: update.imageMode === 'manual_crop' ? 'crop' : 'full',
+        url: newUrl,
+      });
+    }
+    this.syncArraysFromGallery();
+    this.markDirty();
+    this.cdr.markForCheck();
+  }
+
+  get isUsingSavedBusinessLocation(): boolean {
+    if (this.isEditMode) return false;
+    const hasSavedAddr = Boolean(this.providerAddress);
+    const hasSavedCoords = this.providerLat !== null && this.providerLng !== null;
+    if (!hasSavedAddr && !hasSavedCoords) return false;
+    const addrMatches = !hasSavedAddr || (this.draft.address || '').trim() === this.providerAddress;
+    const coordsMatch = !hasSavedCoords || (this.lat === this.providerLat && this.lng === this.providerLng);
+    return addrMatches && coordsMatch;
+  }
+
+  private extractValidCoordinates(location: any): { lat: number; lng: number } | null {
+    const coords = location?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) return null;
+    const lng = Number(coords[0]);
+    const lat = Number(coords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    if (lat === 0 && lng === 0) return null;
+    return { lat, lng };
+  }
+
+  private normalizeVenueCompare(value: string): string {
+    return value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  applyQuickPost(selection: QuickPostSelection): void {
+    if (!this.quickPostAvailable || !selection.details.isEvent) return;
+    const d = selection.details;
+
+    // Detect manually entered fields that would be overwritten (location/address are never overwritten automatically)
+    const conflictFields: string[] = [];
+    if (this.manuallyEditedFields.has('name') && this.draft.name?.trim() && d.name && this.draft.name.trim() !== d.name) {
+      conflictFields.push('name');
+    }
+    if (this.manuallyEditedFields.has('category') && this.draft.category && d.category && this.draft.category !== d.category) {
+      conflictFields.push('category');
+    }
+    if (this.manuallyEditedFields.has('description') && this.draft.description?.trim() && d.description && this.draft.description.trim() !== d.description) {
+      conflictFields.push('description');
+    }
+    if (this.manuallyEditedFields.has('startDate') && this.draft.startDate && d.startDate && this.draft.startDate !== d.startDate) {
+      conflictFields.push('startDate');
+    }
+    if (this.manuallyEditedFields.has('from') && this.draft.from && d.startTime && this.draft.from !== d.startTime) {
+      conflictFields.push('from');
+    }
+    if (this.manuallyEditedFields.has('pricing') && d.priceType) {
+      conflictFields.push('pricing');
+    }
+
+    if (conflictFields.length > 0) {
+      const labelMap: Record<string, string> = {
+        name: this.qpText('fieldName'),
+        category: this.qpText('fieldCategory'),
+        description: this.qpText('fieldDescription'),
+        startDate: this.qpText('fieldDate'),
+        from: this.qpText('fieldTime'),
+        address: this.qpText('fieldAddress'),
+        pricing: this.qpText('fieldPricing'),
+      };
+      this.pendingQuickPostOverwrite = {
+        selection,
+        conflictFields,
+        conflictLabels: conflictFields.map((f) => labelMap[f] || f).join(', '),
+      };
+      this.cdr.markForCheck();
+      this.scrollToElementId('qp-overwrite-banner');
+      return;
+    }
+
+    this.commitQuickPostSelection(selection, 'replace');
+  }
+
+  confirmQuickPostOverwrite(strategy: 'merge' | 'replace'): void {
+    const pending = this.pendingQuickPostOverwrite;
+    this.pendingQuickPostOverwrite = null;
+    if (!pending) return;
+    this.commitQuickPostSelection(pending.selection, strategy);
+  }
+
+  cancelQuickPostOverwrite(): void {
+    this.pendingQuickPostOverwrite = null;
+    this.cdr.markForCheck();
+  }
+
+  private formatDateAttentionMessage(resolution: FlyerDateResolution | null | undefined): {
+    severity: 'missing' | 'confirm';
+    message: string;
+    confirmable: boolean;
+  } | null {
+    if (!resolution) {
+      return { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
+    }
+    const rawSnippet = resolution.rawDateText ? ` ("${resolution.rawDateText}")` : '';
+    switch (resolution.status) {
+      case 'exact':
+        return null;
+      case 'inferred_relative':
+      case 'inferred_year':
+        return {
+          severity: 'confirm',
+          message: `${this.qpText('dateInferredPrefix')}${rawSnippet} ${this.qpText('dateConfirmSuffix')}`,
+          confirmable: Boolean(resolution.suggestedDate),
+        };
+      case 'conflict':
+        return {
+          severity: 'missing',
+          message: `${this.qpText('dateConflict')}${rawSnippet}`,
+          confirmable: false,
+        };
+      case 'expired':
+        return {
+          severity: 'missing',
+          message: `${this.qpText('dateExpired')}${rawSnippet}`,
+          confirmable: false,
+        };
+      case 'ambiguous':
+        return {
+          severity: 'missing',
+          message: `${this.qpText('dateAmbiguous')}${rawSnippet}`,
+          confirmable: false,
+        };
+      case 'missing':
+      default:
+        return {
+          severity: 'missing',
+          message: this.qpText('missingField'),
+          confirmable: false,
+        };
+    }
+  }
+
+  private commitQuickPostSelection(selection: QuickPostSelection, strategy: 'merge' | 'replace'): void {
+    const d: FlyerDetails = selection.details;
+    const canOverwrite = (field: string) => strategy === 'replace' || !this.manuallyEditedFields.has(field);
+    const uncertain = new Set(d.uncertainFields ?? []);
+    const attention: Record<string, { severity: 'missing' | 'confirm'; message: string; confirmable: boolean }> = {};
+
+    // 1. Title, Category, Description
+    if (canOverwrite('name')) {
+      this.draft.name = d.name || '';
+      if (!this.draft.name.trim()) {
+        attention['name'] = { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
+      } else if (uncertain.has('name')) {
+        attention['name'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+      }
+    }
+
+    if (canOverwrite('category')) {
+      this.draft.category = d.category || '';
+      if (!this.draft.category) {
+        attention['category'] = { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
+      } else if (uncertain.has('category')) {
+        attention['category'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+      }
+    }
+
+    if (canOverwrite('description')) {
+      this.draft.description = d.description ? normalizeEventDescription(d.description) : '';
+      if (!this.draft.description || this.draft.description.trim().length < 10) {
+        attention['description'] = { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
+      } else if (uncertain.has('description')) {
+        attention['description'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+      }
+    }
+
+    // 2. Schedule (Single, Multi-day/Overnight, or Recurring)
+    const isRecurring = d.scheduleType === 'recurring';
+    if (canOverwrite('startDate')) {
+      if (isRecurring) {
+        this.draft.mode = 'recurring';
+        this.multiDay = false;
+        this.draft.startDate = '';
+        this.draft.endDate = null;
+        const days = d.recurringDays ?? [];
+        this.draft.recurring = { days: [...days] };
+        if (days.length === 0) {
+          attention['recurring'] = { severity: 'missing', message: this.qpText('recurringMissing'), confirmable: false };
+        } else {
+          attention['recurring'] = { severity: 'confirm', message: this.qpText('recurringConfirm'), confirmable: true };
+        }
+      } else {
+        this.draft.mode = 'single';
+        this.draft.recurring = { days: [] };
+        this.draft.startDate = d.startDate || '';
+        if (d.endDate && d.startDate && d.endDate > d.startDate) {
+          this.multiDay = true;
+          this.draft.endDate = d.endDate;
+        } else {
+          this.multiDay = false;
+          this.draft.endDate = null;
+        }
+
+        const dateFlag = d.dateResolution
+          ? this.formatDateAttentionMessage(d.dateResolution)
+          : !this.draft.startDate
+            ? { severity: 'missing' as const, message: this.qpText('missingField'), confirmable: false }
+            : this.draft.startDate < this.minStartDate
+              ? { severity: 'missing' as const, message: this.qpText('dateExpired'), confirmable: false }
+              : uncertain.has('startDate')
+                ? { severity: 'confirm' as const, message: this.qpText('uncertainField'), confirmable: true }
+                : null;
+        if (dateFlag) {
+          attention['startDate'] = dateFlag;
+        }
+      }
+    }
+
+    if (canOverwrite('from')) {
+      this.draft.allDay = false;
+      this.draft.from = d.startTime || '';
+      if (this.draft.from) {
+        this.savedTimedFrom = this.draft.from;
+      } else {
+        attention['from'] = { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
+      }
+      if (this.draft.from && uncertain.has('startTime')) {
+        attention['from'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+      }
+
+      if (d.endTime && !(isRecurring && d.isOvernight)) {
+        this.draft.openEnd = false;
+        this.draft.to = d.endTime;
+        this.savedTimedTo = d.endTime;
+        if (uncertain.has('endTime') || d.isOvernight) {
+          attention['to'] = {
+            severity: 'confirm',
+            message: d.isOvernight ? this.qpText('overnightHint') : this.qpText('uncertainField'),
+            confirmable: true,
+          };
+        }
+      } else {
+        this.draft.openEnd = true;
+        this.draft.to = null;
+      }
+    }
+
+    // 3. Location — preserve saved business location & manually adjusted pins/addresses without extra confirmation
+    this.quickPostVenueSuggestion = null;
+    if (d.venueText) {
+      const flyerVenue = d.venueText.trim();
+      const currentAddr = (this.draft.address || '').trim();
+      if (!currentAddr && !this.manuallyEditedFields.has('address')) {
+        this.draft.address = flyerVenue;
+        if (uncertain.has('venueText')) {
+          attention['address'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+        }
+      } else if (currentAddr) {
+        const normFlyer = this.normalizeVenueCompare(flyerVenue);
+        const normCurrent = this.normalizeVenueCompare(currentAddr);
+        const normBusiness = this.normalizeVenueCompare(this.providerName || '');
+        const matchesExisting =
+          !normFlyer ||
+          normFlyer === normCurrent ||
+          (normBusiness.length >= 3 && normFlyer === normBusiness);
+        if (!matchesExisting) {
+          // Offer different flyer venue as an optional 1-tap alternative without overriding business location or pin
+          this.quickPostVenueSuggestion = flyerVenue;
+        }
+      }
+    } else if (!this.draft.address?.trim()) {
+      attention['address'] = { severity: 'missing', message: this.qpText('missingField'), confirmable: false };
+    }
+
+    // 4. Pricing
+    if (canOverwrite('pricing')) {
+      if (d.priceType === 'free') {
+        this.draft.isFree = true;
+        this.draft.contactForPrice = false;
+        this.draft.price = 0;
+        this.draft.price_unit = null;
+        if (uncertain.has('priceType')) {
+          attention['pricing'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+        }
+      } else if (d.priceType === 'contact') {
+        this.draft.isFree = false;
+        this.draft.contactForPrice = true;
+        this.draft.price = 0;
+        this.draft.price_unit = null;
+        if (uncertain.has('priceType')) {
+          attention['pricing'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+        }
+      } else if (d.priceType === 'paid') {
+        this.draft.isFree = false;
+        this.draft.contactForPrice = false;
+        this.draft.price = d.price ?? undefined;
+        this.draft.currency = d.currency || 'DOP';
+        this.draft.price_unit = d.priceUnit || 'per_person';
+        if (!d.price) {
+          attention['price'] = { severity: 'missing', message: this.qpText('priceMissing'), confirmable: false };
+        } else if (uncertain.has('price')) {
+          attention['price'] = { severity: 'confirm', message: this.qpText('uncertainField'), confirmable: true };
+        }
+        if (!d.currency || uncertain.has('currency')) {
+          attention['currency'] = { severity: 'confirm', message: this.qpText('currencyMissing'), confirmable: true };
+        }
+        if (!d.priceUnit || uncertain.has('priceUnit')) {
+          attention['priceUnit'] = { severity: 'confirm', message: this.qpText('priceUnitMissing'), confirmable: true };
+        }
+      } else {
+        // Admission not stated on flyer — highlight directly in form instead of silently assuming Free
+        attention['pricing'] = { severity: 'confirm', message: this.qpText('pricingMissing'), confirmable: true };
+      }
+    }
+
+    // 5. Image gallery handoff (replaces previous Quick Post image if re-uploaded; preserves originalFile!)
+    this.onQuickPostImageChanged({
+      file: selection.file,
+      originalFile: selection.originalFile,
+      imageMode: selection.imageMode,
+    });
+
+    this.quickPostApplied = true;
+    this.quickPostReviewConfirmed = false;
+    this.quickPostDuplicateWarning = selection.duplicateWarning || null;
+    this.quickPostNotes = d.notes || null;
+    this.quickPostAttention = attention;
+    this.qpLastNavigatedField = null;
+
+    this.validateCurrentSchedule(false);
+    this.markDirty();
+    this.cdr.markForCheck();
+
+    // Always open the populated form at the top starting with the event title (no mid-form auto-jump)
+    this.scrollToPopulatedFormTop();
+  }
+
+  scrollToPopulatedFormTop(): void {
+    this.scrollToElementId('qp-status-banner', false, 'start');
+  }
+
+  scrollToNextQuickPostAttention(): string | null {
+    const unresolved = this.qpFieldOrder.filter((k) => Boolean(this.quickPostAttention[k]));
+    if (unresolved.length === 0) {
+      this.qpLastNavigatedField = null;
+      return null;
+    }
+
+    let nextKey = unresolved[0];
+    if (this.qpLastNavigatedField) {
+      const lastOrderIdx = this.qpFieldOrder.indexOf(this.qpLastNavigatedField as (typeof this.qpFieldOrder)[number]);
+      const following = unresolved.find((k) => this.qpFieldOrder.indexOf(k) > lastOrderIdx);
+      nextKey = following ?? unresolved[0];
+    }
+
+    this.qpLastNavigatedField = nextKey;
+    this.scrollToElementId(this.qpFieldElementIds[nextKey], true, 'center');
+    return nextKey;
+  }
+
+  private scrollToElementId(
+    elementId: string,
+    focusControl = false,
+    block: ScrollLogicalPosition = 'center',
+  ): void {
+    if (typeof document === 'undefined') return;
+    setTimeout(() => {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block });
+      }
+      if (focusControl && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) {
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          el.focus();
+        }
+      }
+    }, 60);
+  }
+
   get canPromotePost(): boolean {
     return this.isEditMode && !this.isDraft && !this.isPastEvent && !!this.eventId;
   }
@@ -2948,10 +3809,34 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     const provider = user?.provider_link;
     if (provider) {
       this.providerName = provider.name || 'Your Business';
-      this.providerAddress = provider.address || '';
-      if (provider.location?.coordinates) {
-        this.providerLng = provider.location.coordinates[0];
-        this.providerLat = provider.location.coordinates[1];
+      this.providerAddress = (provider.address || '').trim();
+      const validCoords = this.extractValidCoordinates(provider.location);
+      if (validCoords) {
+        this.providerLat = validCoords.lat;
+        this.providerLng = validCoords.lng;
+      }
+
+      // Defensive fallback only when session provider_link did not include address/location yet (zero extra call otherwise)
+      if (
+        provider.id &&
+        provider.address === undefined &&
+        provider.location === undefined &&
+        typeof (this.businessService as any).getProviderById === 'function'
+      ) {
+        try {
+          const fullProvider = await this.businessService.getProviderById(provider.id);
+          if (fullProvider) {
+            if (!this.providerName && fullProvider.name) this.providerName = fullProvider.name;
+            this.providerAddress = (fullProvider.address || '').trim();
+            const fetchedCoords = this.extractValidCoordinates(fullProvider.location);
+            if (fetchedCoords) {
+              this.providerLat = fetchedCoords.lat;
+              this.providerLng = fetchedCoords.lng;
+            }
+          }
+        } catch {
+          // Fall back cleanly to existing manual location selection workflow
+        }
       }
     }
 
@@ -3037,13 +3922,17 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     this.draft.promotionStart = new Date().toISOString();
     this.draft.price_unit = 'per_person';
     this.draft.address = this.providerAddress;
-    this.lat = this.providerLat;
-    this.lng = this.providerLng;
-    if (this.lat !== null && this.lng !== null) {
+    if (this.providerLat !== null && this.providerLng !== null) {
+      this.lat = this.providerLat;
+      this.lng = this.providerLng;
       this.draft.location_point = {
         type: 'Point',
-        coordinates: [Number(this.lng), Number(this.lat)],
+        coordinates: [Number(this.providerLng), Number(this.providerLat)],
       };
+    } else {
+      this.lat = null;
+      this.lng = null;
+      this.draft.location_point = null;
     }
   }
 
@@ -3181,8 +4070,10 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
         hasPromotion: this.draft.hasPromotion,
         promoText: this.draft.promoText,
         address: this.draft.address,
+        addressCustomized: this.manuallyEditedFields.has('address'),
         lat: this.lat,
         lng: this.lng,
+        locationCustomized: this.manuallyEditedFields.has('location'),
         selectedAreaId: this.selectedAreaId,
         multiDay: this.multiDay,
         existingImageOrder: this.imageOrderModified
@@ -3253,10 +4144,41 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
           this.draft.to = this.savedTimedTo || '22:00';
         }
       }
-      if (data.address && !this.draft.address) this.draft.address = data.address;
+      if (
+        typeof data.address === 'string' &&
+        data.address &&
+        (!this.draft.address || data.addressCustomized || (!this.isEditMode && data.address !== this.providerAddress))
+      ) {
+        this.draft.address = data.address;
+        if (data.addressCustomized || data.address !== this.providerAddress) {
+          this.manuallyEditedFields.add('address');
+        }
+      }
       if (data.selectedAreaId && !this.selectedAreaId) this.selectedAreaId = data.selectedAreaId;
-      if (data.lat !== undefined && this.lat === null) this.lat = data.lat;
-      if (data.lng !== undefined && this.lng === null) this.lng = data.lng;
+      if (data.lat !== undefined && data.lng !== undefined) {
+        const hasValidSaved =
+          typeof data.lat === 'number' &&
+          typeof data.lng === 'number' &&
+          Number.isFinite(data.lat) &&
+          Number.isFinite(data.lng);
+        const differsFromProvider =
+          hasValidSaved && (data.lat !== this.providerLat || data.lng !== this.providerLng);
+        if (data.locationCustomized) {
+          this.lat = hasValidSaved ? data.lat : null;
+          this.lng = hasValidSaved ? data.lng : null;
+          this.draft.location_point = hasValidSaved
+            ? { type: 'Point', coordinates: [data.lng, data.lat] }
+            : null;
+          this.manuallyEditedFields.add('location');
+        } else if (hasValidSaved && (this.lat === null || (!this.isEditMode && differsFromProvider))) {
+          this.lat = data.lat;
+          this.lng = data.lng;
+          this.draft.location_point = { type: 'Point', coordinates: [data.lng, data.lat] };
+          if (differsFromProvider) {
+            this.manuallyEditedFields.add('location');
+          }
+        }
+      }
       if (data.price_unit) this.draft.price_unit = data.price_unit;
       if (data.recurring && typeof data.recurring === 'object' && Array.isArray(data.recurring.days)) {
         this.draft.recurring = data.recurring;
@@ -3283,6 +4205,8 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
 
   onDescriptionChange(value: string): void {
     this.draft.description = normalizeEventDescription(value);
+    this.manuallyEditedFields.add('description');
+    this.clearQuickPostAttention('description');
     this.markDirty();
   }
 
@@ -3299,6 +4223,8 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   setCategory(catValue: string): void {
     this.draft.category = catValue;
     this.activeCategoryTooltip = catValue;
+    this.manuallyEditedFields.add('category');
+    this.clearQuickPostAttention('category');
     this.markDirty();
   }
 
@@ -3386,18 +4312,24 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   setMode(mode: 'single' | 'recurring'): void {
     if (this.datesLocked || this.isPastEvent) return;
     this.draft.mode = mode;
+    this.manuallyEditedFields.add('startDate');
+    this.clearQuickPostAttention('startDate');
+    this.clearQuickPostAttention('recurring');
     this.markDirty();
     this.validateCurrentSchedule(false);
   }
 
   onStartDateChange(): void {
     if (this.datesLocked || this.isPastEvent) return;
+    this.manuallyEditedFields.add('startDate');
+    this.clearQuickPostAttention('startDate');
     this.markDirty();
     this.validateCurrentSchedule(false);
   }
 
   onEndDateChange(): void {
     if (this.datesLocked || this.isPastEvent) return;
+    this.manuallyEditedFields.add('startDate');
     this.markDirty();
     this.validateCurrentSchedule(false);
   }
@@ -3410,6 +4342,9 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     if (this.draft.to) {
       this.savedTimedTo = this.draft.to;
     }
+    this.manuallyEditedFields.add('from');
+    this.clearQuickPostAttention('from');
+    this.clearQuickPostAttention('to');
     this.markDirty();
     this.validateCurrentSchedule(false);
   }
@@ -3480,6 +4415,8 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       days.push(dayKey);
     }
     this.draft.recurring = { days };
+    this.manuallyEditedFields.add('startDate');
+    this.clearQuickPostAttention('recurring');
     this.markDirty();
     this.validateCurrentSchedule(false);
   }
@@ -3577,6 +4514,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       coordinates: [lng, lat],
     };
     this.locationError = null;
+    this.manuallyEditedFields.add('location');
     this.markDirty();
 
     if (this.map && (window as any).L) {
@@ -3613,9 +4551,11 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   useBusinessLocation(): void {
     if (this.providerLat !== null && this.providerLng !== null) {
       this.setCoordinates(this.providerLat, this.providerLng, true);
-      if (!this.draft.address && this.providerAddress) {
+      if (this.providerAddress) {
         this.draft.address = this.providerAddress;
       }
+      this.manuallyEditedFields.delete('location');
+      this.manuallyEditedFields.delete('address');
     }
   }
 
@@ -3654,6 +4594,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       this.marker.remove();
       this.marker = null;
     }
+    this.manuallyEditedFields.add('location');
     this.markDirty();
     this.cdr.markForCheck();
   }
@@ -3696,12 +4637,16 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       this.draft.contactForPrice = true;
       this.draft.price = 0;
     }
+    this.manuallyEditedFields.add('pricing');
+    this.clearQuickPostAttention('pricing');
     this.markDirty();
   }
 
   setPriceUnit(unit: PriceUnit): void {
     if (this.isPastEvent) return;
     this.draft.price_unit = unit;
+    this.manuallyEditedFields.add('pricing');
+    this.clearQuickPostAttention('priceUnit');
     this.markDirty();
   }
 
@@ -4198,6 +5143,12 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
 
   async publishListing(): Promise<void> {
     if (!this.validateForm(true)) return;
+    if (this.quickPostApplied && !this.quickPostReviewConfirmed) {
+      this.errorMessage = this.qpText('finalReviewRequired');
+      this.scrollToElementId('qp-final-review');
+      this.cdr.markForCheck();
+      return;
+    }
     await this.executeSave('published');
   }
 

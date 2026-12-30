@@ -58,7 +58,7 @@ export interface Provider {
   facebook?: string;
   instagram?: string;
   google_business_link?: string;
-  wa_number?: string;
+  wa_number?: string | null;
   phone?: string;
   images?: { directus_files_id: DirectusFile | string }[];
   subscription_tier?: 'starter' | 'basic' | 'advanced' | null;

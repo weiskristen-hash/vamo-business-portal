@@ -8,26 +8,29 @@ describe('BusinessService', () => {
   let service: BusinessService;
   let authServiceSpy: any;
 
+  const futureDate = (daysAhead: number): string =>
+    new Date(Date.now() + daysAhead * 86400_000).toISOString().slice(0, 10);
+
   const mockEvents: VamoEvent[] = [
     {
       id: 'event-1',
       name: 'Sunset Beach Party',
       status: 'published',
-      startDate: '2026-10-15',
+      startDate: futureDate(30),
       from: '18:00',
     },
     {
       id: 'event-2',
       name: 'Morning Yoga on the Sand',
       status: 'published',
-      startDate: '2026-10-16',
+      startDate: futureDate(31),
       from: '08:00',
     },
     {
       id: 'event-3',
       name: 'Draft Surf Workshop',
       status: 'draft',
-      startDate: '2026-10-20',
+      startDate: futureDate(35),
       from: '10:00',
     },
     {

@@ -11,7 +11,7 @@ describe('Route Guards', () => {
   let authServiceSpy: any;
   let routerSpy: any;
 
-  const mockBusinessUser: VamoUser = {
+  const mockBusinessUser = {
     id: 'user-123',
     email: 'business@vamo-app.com',
     first_name: 'Carlos',
@@ -23,15 +23,15 @@ describe('Route Guards', () => {
       business_type: 'Activities',
       subscription_tier: 'basic',
     },
-  };
+  } as unknown as VamoUser;
 
-  const mockConsumerUser: VamoUser = {
+  const mockConsumerUser = {
     id: 'user-456',
     email: 'traveler@gmail.com',
     first_name: 'Maria',
     last_name: 'Santos',
     provider_link: null,
-  };
+  } as unknown as VamoUser;
 
   beforeEach(() => {
     authServiceSpy = {

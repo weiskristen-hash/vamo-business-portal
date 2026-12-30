@@ -44,6 +44,7 @@ describe('RegisterComponent (Canonical Source Parity)', () => {
       ],
     }).compileComponents();
 
+    TestBed.inject(I18nService).setLang('en');
     fixture = TestBed.createComponent(RegisterComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();

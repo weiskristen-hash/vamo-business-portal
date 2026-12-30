@@ -18,6 +18,7 @@ import {
 import { VamoEvent } from '../models/event.model';
 
 describe('Event Display Utilities', () => {
+  const futureDay = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
   const mockBusinessService = {
     getAssetUrl: vi.fn((fileId: string, transform?: string) => `https://api.vamo-app.com/assets/${fileId}?${transform || ''}`),
     isEventUpcomingOrOngoing: vi.fn((event: any) => {
@@ -80,7 +81,7 @@ describe('Event Display Utilities', () => {
       id: 'act-1',
       name: 'Active Future Event',
       status: 'published',
-      startDate: '2026-10-15',
+      startDate: futureDay,
     };
     expect(isEventActive(activeEvent, mockBusinessService)).toBe(true);
     expect(isEventPast(activeEvent, mockBusinessService)).toBe(false);
@@ -121,7 +122,7 @@ describe('Event Display Utilities', () => {
     const events: VamoEvent[] = [
       { id: '1', name: 'Draft 1', status: 'draft' },
       { id: '2', name: 'Draft 2', status: 'draft' },
-      { id: '3', name: 'Active 1', status: 'published', startDate: '2026-10-15' },
+      { id: '3', name: 'Active 1', status: 'published', startDate: futureDay },
       { id: '4', name: 'Recurring 1', status: 'published', mode: 'recurring' },
       { id: '5', name: 'Past 1', status: 'published', mode: 'single', startDate: '2026-09-01' },
       { id: '6', name: 'Archived 1', status: 'archived' },
@@ -169,7 +170,7 @@ describe('Event Display Utilities', () => {
 
   it('returns appropriate status badges', () => {
     const activeBadge = getEventStatusBadge(
-      { id: '1', name: 'Active', status: 'published', startDate: '2026-10-15' },
+      { id: '1', name: 'Active', status: 'published', startDate: futureDay },
       mockBusinessService,
       mockI18n
     );

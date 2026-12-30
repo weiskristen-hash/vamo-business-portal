@@ -25,6 +25,9 @@ describe('ListingsComponent', () => {
     },
   };
 
+  const futureDate = (daysAhead: number): string =>
+    new Date(Date.now() + daysAhead * 86400_000).toISOString().slice(0, 10);
+
   const mockEvents: VamoEvent[] = [
     {
       id: 'ev-1',
@@ -32,7 +35,7 @@ describe('ListingsComponent', () => {
       status: 'published',
       category: 'live',
       mode: 'single',
-      startDate: '2026-10-25',
+      startDate: futureDate(30),
       from: '19:00',
       to: '23:00',
       address: 'Kite Beach, Cabarete',
@@ -61,7 +64,7 @@ describe('ListingsComponent', () => {
       status: 'draft',
       category: 'sports',
       mode: 'single',
-      startDate: '2026-11-01',
+      startDate: futureDate(37),
       address: 'Main Beach',
       isFree: true,
       price: 0,
@@ -115,6 +118,10 @@ describe('ListingsComponent', () => {
     fixture = TestBed.createComponent(ListingsComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    i18nService?.setLang('en');
   });
 
   it.each(['subscription', 'quota'])('does not bypass the %s check from the draft-card Publish action', async (reason) => {
@@ -388,13 +395,14 @@ describe('ListingsComponent', () => {
     });
 
     it('8. should format dates using the active locale via i18nService', () => {
+      const fixedOctEvent = { ...mockEvents[0], startDate: '2026-10-25' };
       i18nService.setLang('en');
-      const formattedEn = component.formatSchedule(mockEvents[0]);
+      const formattedEn = component.formatSchedule(fixedOctEvent);
       expect(formattedEn).toContain('2026');
       expect(formattedEn.toLowerCase()).toContain('oct');
 
       i18nService.setLang('es');
-      const formattedEs = component.formatSchedule(mockEvents[0]);
+      const formattedEs = component.formatSchedule(fixedOctEvent);
       expect(formattedEs).toContain('2026');
       expect(formattedEs.toLowerCase()).toContain('oct');
     });
@@ -428,31 +436,37 @@ describe('ListingsComponent', () => {
 
   describe('Event-Level Boost Entry (Phase 1C.2)', () => {
     it('should display Boost / Manage Boost button only on published events', () => {
-      component.setStatusFilter('all');
+      component.setStatusFilter('active');
       fixture.detectChanges();
 
-      const cards = fixture.nativeElement.querySelectorAll('.listing-card');
-      expect(cards.length).toBe(4);
+      const activeCards = fixture.nativeElement.querySelectorAll('.listing-card');
+      expect(activeCards.length).toBe(2);
 
       // ev-1 (published, is_main_banner: true) -> Manage Boost
-      const ev1Card = cards[0];
+      const ev1Card = activeCards[0];
       const ev1BoostBtn = ev1Card.querySelector('.boost-btn');
       expect(ev1BoostBtn).toBeTruthy();
       expect(ev1BoostBtn.textContent.trim()).toContain('Manage Promotion');
 
       // ev-2 (published, no boost) -> Promote
-      const ev2Card = cards[1];
+      const ev2Card = activeCards[1];
       const ev2BoostBtn = ev2Card.querySelector('.boost-btn');
       expect(ev2BoostBtn).toBeTruthy();
       expect(ev2BoostBtn.textContent.trim()).toContain('Promote');
 
       // ev-3 (draft) -> no boost button
-      const ev3Card = cards[2];
-      expect(ev3Card.querySelector('.boost-btn')).toBeNull();
+      component.setStatusFilter('draft');
+      fixture.detectChanges();
+      const draftCards = fixture.nativeElement.querySelectorAll('.listing-card');
+      expect(draftCards.length).toBe(1);
+      expect(draftCards[0].querySelector('.boost-btn')).toBeNull();
 
-      // ev-4 (archived) -> no boost button
-      const ev4Card = cards[3];
-      expect(ev4Card.querySelector('.boost-btn')).toBeNull();
+      // ev-4 (archived / past) -> no boost button
+      component.setStatusFilter('past');
+      fixture.detectChanges();
+      const pastCards = fixture.nativeElement.querySelectorAll('.listing-card');
+      expect(pastCards.length).toBe(1);
+      expect(pastCards[0].querySelector('.boost-btn')).toBeNull();
     });
 
     it('should navigate to /app/promotions with eventId query param when boost button is clicked', () => {
@@ -463,7 +477,7 @@ describe('ListingsComponent', () => {
     });
 
     it('should reactively switch boost button labels between English and Spanish', () => {
-      component.setStatusFilter('all');
+      component.setStatusFilter('active');
       i18nService.setLang('en');
       fixture.detectChanges();
       const boostBtnEn = fixture.nativeElement.querySelector('.listing-card:nth-child(2) .boost-btn');
@@ -523,7 +537,7 @@ describe('ListingsComponent', () => {
         category: 'music',
       };
       component.events = [pastPublished];
-      component.setStatusFilter('all');
+      component.setStatusFilter('past');
       fixture.detectChanges();
 
       const card = fixture.nativeElement.querySelector('.listing-card');

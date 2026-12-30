@@ -9,6 +9,7 @@ describe('CustomerErrorService', () => {
     TestBed.configureTestingModule({
       providers: [CustomerErrorService, I18nService],
     });
+    TestBed.inject(I18nService).setLang('en');
     service = TestBed.inject(CustomerErrorService);
   });
 

@@ -62,6 +62,8 @@ describe('AuthService', () => {
     expect(fields.includes('email')).toBe(true);
     expect(fields.includes('provider_link.id')).toBe(true);
     expect(fields.includes('provider_link.name')).toBe(true);
+    expect(fields.includes('provider_link.address')).toBe(true);
+    expect(fields.includes('provider_link.location')).toBe(true);
     expect(fields.includes('provider_link.subscription_tier')).toBe(true);
   });
 

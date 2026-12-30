@@ -5,12 +5,6 @@ import { AuthService } from './auth.service';
 import { directusClient } from '../directus/directus-client';
 import { Provider } from '../models/provider.model';
 
-vi.mock('../directus/directus-client', () => ({
-  directusClient: {
-    request: vi.fn(),
-  },
-}));
-
 describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
   let businessService: BusinessService;
   let authServiceSpy: any;
@@ -35,7 +29,7 @@ describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
   }
 
   beforeEach(() => {
-    clientRequestMock = vi.mocked(directusClient.request);
+    clientRequestMock = vi.spyOn(directusClient, 'request').mockResolvedValue(undefined as any);
     clientRequestMock.mockReset();
 
     authServiceSpy = {
@@ -148,6 +142,7 @@ describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
     const payload = extractPayload(clientRequestMock.mock.calls[0][0]);
     expect(payload).toEqual({
       name: 'Playa Bar & Grill',
+      business_type: 'restaurant_and_bar',
       description: 'Beachfront dining with cocktails and fresh seafood.',
       address: 'Calle Principal 10',
       city: 'Las Terrenas',
@@ -174,7 +169,7 @@ describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
         },
       ],
     });
-    expect('business_type' in payload).toBe(false);
+    expect(payload.business_type).toBe('restaurant_and_bar');
     expect('images' in payload).toBe(false);
     expect('status' in payload).toBe(false);
   });
@@ -273,13 +268,11 @@ describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
   });
 
   // 9. business type
-  it('9. business type: onboarding create DOES include business_type; provider edit payload does NOT include business_type', async () => {
-    // Edit path: business_type is strictly omitted
+  it('9. business type: both onboarding create and provider edit include business_type', async () => {
     const editPayload = businessService.buildSafeProviderPayload({
       business_type: 'bakery',
     });
-    expect(editPayload).toEqual({});
-    expect('business_type' in editPayload).toBe(false);
+    expect(editPayload).toEqual({ business_type: 'bakery' });
 
     // Create path: business_type is explicitly included
     clientRequestMock.mockResolvedValueOnce({ id: 'prov-new' });
@@ -359,8 +352,8 @@ describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
     // On edit
     await businessService.updateProvider('prov-1', {
       name: 'Safe Bar',
-      translations: { description: { en: 'Injected translation' } } as any,
-    });
+      translations: { description: { en: 'Injected translation' } },
+    } as any);
 
     const editPayload = extractPayload(clientRequestMock.mock.calls[0][0]);
     expect(editPayload.translations).toBeUndefined();
@@ -385,8 +378,8 @@ describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
     // On edit
     await businessService.updateProvider('prov-1', {
       name: 'Safe Bar',
-      translation_status: 'pending' as any,
-    });
+      translation_status: 'pending',
+    } as any);
 
     const editPayload = extractPayload(clientRequestMock.mock.calls[0][0]);
     expect(editPayload.translation_status).toBeUndefined();
@@ -411,7 +404,7 @@ describe('Canonical Provider Translation Save Parity (Phase 2B)', () => {
       name: 'Bar with Images',
       images: [{ id: 'img-1' }] as any,
     });
-    expect(editPayload.name).toBe('Bar with Images');
+    expect(editPayload['name']).toBe('Bar with Images');
     expect('images' in editPayload).toBe(false);
 
     // Dedicated uploadProviderImage continues through its dedicated canonical path
