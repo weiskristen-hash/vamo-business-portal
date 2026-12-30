@@ -49,8 +49,25 @@ describe('Canonical Event Creation Parity (Phase 4A.2D)', () => {
     clientRequestMock.mockResolvedValueOnce([{ count }]);
     expect(await service.getPublishedPostCount('prov-1', '2026-10-01T00:00:00.000Z')).toBe(2);
     const request = clientRequestMock.mock.calls[0][0]();
-    expect(request.params.filter).toEqual({ provider: { id: { _eq: 'prov-1' } }, status: { _eq: 'published' }, date_updated: { _gte: '2026-10-01T00:00:00.000Z' } });
+    expect(request.params.filter).toEqual({
+      provider: { id: { _eq: 'prov-1' } },
+      status: { _eq: 'published' },
+      date_updated: { _gte: '2026-10-01T00:00:00.000Z' },
+      featured_package: { _null: true },
+    });
     expect(request.params.aggregate).toEqual({ count: ['*'] });
+  });
+
+  it('aggregates billing-window usage across multiple owned provider IDs with _in filter', async () => {
+    clientRequestMock.mockResolvedValueOnce([{ count: { '*': '3' } }]);
+    expect(await service.getPublishedPostCount(['prov-1', 'prov-2'], '2026-10-01T00:00:00.000Z')).toBe(3);
+    const request = clientRequestMock.mock.calls[0][0]();
+    expect(request.params.filter).toEqual({
+      provider: { id: { _in: ['prov-1', 'prov-2'] } },
+      status: { _eq: 'published' },
+      date_updated: { _gte: '2026-10-01T00:00:00.000Z' },
+      featured_package: { _null: true },
+    });
   });
 
   it('does not treat a malformed post count as unused quota', async () => {

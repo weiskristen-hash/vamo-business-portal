@@ -1260,3 +1260,196 @@ body.vamo-keyboard-open .qp-floating-nav {
 body.vamo-keyboard-open .shell-content {
   padding-bottom: 24px !important;
 }
+
+/* ==========================================================================
+   VAMO Business Multi-Location Management — Post For, Preview & Switch Toast
+   ========================================================================== */
+
+.loc-switch-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--vamo-radius-md);
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  color: #065f46;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.loc-switch-toast--error {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.32);
+  color: #991b1b;
+}
+
+.post-for-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  border: 1px solid var(--vamo-border);
+  border-radius: var(--vamo-radius-md);
+  background: var(--vamo-surface);
+  scroll-margin-top: 84px;
+}
+
+.post-for-card--unconfirmed {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.06);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.14);
+}
+
+.post-for-card--confirmed {
+  border-color: rgba(128, 112, 192, 0.3);
+}
+
+.post-for-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.post-for-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.post-for-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--vamo-surface-subtle);
+  border: 1px solid var(--vamo-border);
+}
+
+.post-for-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.post-for-avatar--text {
+  background: var(--vamo-gradient-brand);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.88rem;
+  border: none;
+}
+
+.post-for-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.post-for-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--vamo-text-muted);
+}
+
+.post-for-name {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--vamo-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.post-for-status-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.16);
+  color: #92400e;
+  white-space: nowrap;
+}
+
+.post-for-status-pill.is-confirmed {
+  background: rgba(16, 185, 129, 0.14);
+  color: #065f46;
+}
+
+.post-for-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.post-for-select-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--vamo-text);
+}
+
+.post-for-select-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.post-for-select {
+  flex: 1 1 200px;
+}
+
+.post-for-confirm-btn {
+  flex-shrink: 0;
+}
+
+.post-for-single-hint {
+  font-size: 0.78rem;
+  color: var(--vamo-text-muted);
+}
+
+.preview-location-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--vamo-radius-sm);
+  background: rgba(128, 112, 192, 0.08);
+  border: 1px solid rgba(128, 112, 192, 0.22);
+  font-size: 0.82rem;
+  color: var(--vamo-text-muted);
+}
+
+.preview-location-name {
+  color: var(--vamo-text);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.post-for-final-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(128, 112, 192, 0.1);
+  color: var(--vamo-text);
+  font-size: 0.8rem;
+  font-weight: 500;
+}

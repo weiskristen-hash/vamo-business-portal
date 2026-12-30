@@ -611,14 +611,29 @@ export class BusinessService {
     });
   }
 
-  /** Canonical quota query: published posts updated within the billing window. */
-  async getPublishedPostCount(providerId: string, since: string): Promise<number> {
+  /**
+   * Canonical quota query: published posts across one or all owned provider IDs updated within the billing window,
+   * excluding Featured Event Package posts (matching Directus Guard -> Post Quota and vamo-app event.service.ts).
+   */
+  async getPublishedPostCount(providerIds: string | string[], since: string): Promise<number> {
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(providerIds) ? providerIds : [providerIds])
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => id.trim()),
+      ),
+    );
+    if (ids.length === 0) {
+      throw new Error('Provider ID is required to verify post usage.');
+    }
     return this.authService.safeRequest(async () => {
+      const providerFilter = ids.length === 1 ? { id: { _eq: ids[0] } } : { id: { _in: ids } };
       const result = await directusClient.request(readItems('events', {
         filter: {
-          provider: { id: { _eq: providerId } },
+          provider: providerFilter,
           status: { _eq: 'published' },
           date_updated: { _gte: since },
+          featured_package: { _null: true },
         },
         aggregate: { count: ['*'] },
       } as any));

@@ -1101,6 +1101,8 @@ export class OverviewComponent implements OnInit, OnDestroy {
     return status;
   }
 
+  private loadSeq = 0;
+
   ngOnInit(): void {
     if (this.authService.user$ && typeof this.authService.user$.subscribe === 'function') {
       this.userSub = this.authService.user$.subscribe((nextUser) => {
@@ -1108,13 +1110,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
         if (nextProviderId && nextProviderId !== this.provider?.id && this.hasInitialized) {
           this.user = nextUser ?? null;
           this.provider = nextUser?.provider_link || null;
-          void this.profileCompletenessService.loadForProvider(nextProviderId).then((full) => {
-            if (full && full.id === nextProviderId) {
-              this.provider = full;
-              this.cdr.markForCheck();
-            }
-          });
-          this.cdr.markForCheck();
+          void this.loadData();
         } else if (!nextProviderId && this.hasInitialized) {
           this.profileCompletenessService.reset();
         }
@@ -1135,6 +1131,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
   }
 
   async loadData(): Promise<void> {
+    const seq = ++this.loadSeq;
     this.hasInitialized = true;
     this.loading = true;
     this.error = '';
@@ -1144,6 +1141,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
       if (!this.user) {
         this.user = await this.authService.loadCurrentUser();
       }
+      if (seq !== this.loadSeq) return;
 
       this.provider = this.user?.provider_link || null;
       const providerId = this.provider?.id;
@@ -1155,17 +1153,19 @@ export class OverviewComponent implements OnInit, OnDestroy {
 
       void this.subStatusService.refresh();
       void this.profileCompletenessService.loadForProvider(providerId).then((fullProvider) => {
-        if (fullProvider && fullProvider.id === providerId) {
+        if (seq === this.loadSeq && fullProvider && fullProvider.id === providerId) {
           this.provider = fullProvider;
           this.cdr.markForCheck();
         }
       });
 
       const events = await this.businessService.getEventsForProvider(providerId);
+      if (seq !== this.loadSeq) return;
       this.stats = this.businessService.calculateStats(events);
       this.recentEvents = this.businessService.getRecentEvents(events, 5);
       if (typeof this.businessService.getFeaturedPackagesForProvider === 'function') {
         const pkgs = await this.businessService.getFeaturedPackagesForProvider(providerId).catch(() => []);
+        if (seq !== this.loadSeq) return;
         this.activeFeaturedPackages = pkgs.filter((p) => p.status === 'active' || p.status === 'paid');
       }
     } catch (err: any) {

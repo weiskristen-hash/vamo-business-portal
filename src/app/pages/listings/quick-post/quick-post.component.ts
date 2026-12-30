@@ -93,6 +93,8 @@ const COPY = {
       'No active subscription on this account — you can still fill the form and save a draft.',
     quotaNoticeLimit:
       'Monthly posting limit reached — you can still fill the form and save a draft.',
+    quotaNoticeManager:
+      'Managers can fill the form and save drafts, but only an owner can publish posts.',
     manual: 'Or skip Quick Post and fill in the form manually below.',
     errors: {
       invalid: 'Please choose a valid JPG, PNG, or WebP image up to 8 MB.',
@@ -138,6 +140,8 @@ const COPY = {
       'No hay suscripción activa en esta cuenta — aún puedes completar el formulario y guardar un borrador.',
     quotaNoticeLimit:
       'Alcanzaste el límite mensual — aún puedes completar el formulario y guardar un borrador.',
+    quotaNoticeManager:
+      'Los administradores pueden llenar el formulario y guardar borradores, pero solo un propietario puede publicar.',
     manual: 'O completa el formulario manualmente abajo.',
     errors: {
       invalid: 'Elige una imagen JPG, PNG o WebP válida de hasta 8 MB.',
@@ -183,6 +187,8 @@ const COPY = {
       'Aucun abonnement actif — vous pouvez remplir le formulaire et enregistrer un brouillon.',
     quotaNoticeLimit:
       'Quota mensuel atteint — vous pouvez remplir le formulaire et enregistrer un brouillon.',
+    quotaNoticeManager:
+      'Les gestionnaires peuvent remplir le formulaire et enregistrer des brouillons, mais seul le propriétaire peut publier.',
     manual: 'Ou remplissez le formulaire manuellement ci-dessous.',
     errors: {
       invalid: 'Choisissez une image JPG, PNG ou WebP valide de 8 Mo maximum.',
@@ -410,7 +416,7 @@ export function normalizeDuplicateTitle(value: string): string {
 
         <!-- Advisory Quota / Subscription Notice -->
         <div *ngIf="quotaWarning" class="qp-notice qp-notice--warn" role="status">
-          {{ quotaWarning === 'subscription' ? c.quotaNoticeSub : c.quotaNoticeLimit }}
+          {{ quotaWarning === 'subscription' ? c.quotaNoticeSub : (quotaWarning === 'manager_restricted' ? c.quotaNoticeManager : c.quotaNoticeLimit) }}
         </div>
 
         <!-- Error / Not-an-event Alert -->
@@ -878,7 +884,7 @@ export class QuickPostComponent implements OnDestroy {
   optimizing = false;
   dragOver = false;
   error = '';
-  quotaWarning: 'subscription' | 'quota' | null = null;
+  quotaWarning: 'subscription' | 'quota' | 'manager_restricted' | null = null;
 
   private controller: AbortController | null = null;
   private version = 0;

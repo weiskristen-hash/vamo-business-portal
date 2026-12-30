@@ -1,5 +1,6 @@
 import { Component, OnInit, AfterViewInit, OnDestroy, ViewChild, ElementRef, HostListener, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Subscription } from 'rxjs';
 import { QuickPostComponent, QuickPostImageUpdate, QuickPostSelection } from '../quick-post/quick-post.component';
 import { environment } from '../../../../environments/environment';
 import { runtimeConfig } from '../../../core/config/runtime-config';
@@ -8,6 +9,8 @@ import { RouterModule, Router, ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
 import { BusinessService } from '../../../core/services/business.service';
+import { LocationsService, UnsavedLocationSwitchGuard } from '../../../core/services/locations.service';
+import { BusinessLocation, locationLabel, nearestArea } from '../../../core/models/business-location.model';
 import { CustomerErrorService } from '../../../core/services/customer-error.service';
 import { VamoEvent, Area, EVENT_CATEGORIES, EventCategory, PRICE_UNITS, PriceUnit, OrderedEventImage } from '../../../core/models/event.model';
 import { I18nService } from '../../../core/i18n/i18n.service';
@@ -117,7 +120,7 @@ export interface EditorGalleryItem {
               <span *ngIf="submitting && saveTargetStatus === 'draft'" class="spinner-inline"></span>
               <span>{{ 'PORTAL.EVENT_EDITOR.SAVE_DRAFT_BTN' | translate }}</span>
             </button>
-            <button type="button" class="btn btn-primary" (click)="publishListing()" [disabled]="submitting">
+            <button type="button" class="btn btn-primary" (click)="publishListing()" [disabled]="submitting || isManagerRestricted">
               <span *ngIf="submitting && saveTargetStatus === 'published'" class="spinner-inline"></span>
               <span>{{ (isEditMode && !isDraft ? 'PORTAL.EVENT_EDITOR.SAVE_UPDATE_BTN' : 'PORTAL.EVENT_EDITOR.PUBLISH_BTN') | translate }}</span>
             </button>
@@ -156,6 +159,73 @@ export interface EditorGalleryItem {
       <div class="editor-grid" *ngIf="!loadingInitial">
         <!-- Form Column (Left) -->
         <main class="editor-form-col">
+          <!-- Manager Publishing Restriction Notice -->
+          <div *ngIf="isManagerRestricted" class="alert alert-warning" role="alert">
+            <div class="alert-icon">🔒</div>
+            <div class="alert-message">{{ 'PORTAL.LOCATIONS.MANAGER_NO_PUBLISH' | translate }}</div>
+          </div>
+
+          <!-- "Post for" Location Selector (New Posts Only; existing posts/drafts stay locked to their original provider) -->
+          <section
+            *ngIf="showPostForSelector"
+            id="post-for-selector"
+            class="post-for-card card"
+            [class.post-for-card--unconfirmed]="requiresPostForConfirmation && !postForConfirmed"
+            [class.post-for-card--confirmed]="!requiresPostForConfirmation || postForConfirmed"
+            [attr.aria-label]="'PORTAL.LOCATIONS.POST_FOR' | translate"
+          >
+            <div class="post-for-top">
+              <div class="post-for-identity">
+                <div class="post-for-avatar" *ngIf="providerLogoUrl; else postForTextAvatar">
+                  <img [src]="providerLogoUrl" [alt]="providerName" />
+                </div>
+                <ng-template #postForTextAvatar>
+                  <div class="post-for-avatar post-for-avatar--text">{{ getProviderInitials() }}</div>
+                </ng-template>
+                <div class="post-for-meta">
+                  <span class="post-for-eyebrow">{{ 'PORTAL.LOCATIONS.POST_FOR' | translate }}</span>
+                  <strong class="post-for-name">{{ providerName }}</strong>
+                </div>
+              </div>
+              <span
+                *ngIf="requiresPostForConfirmation"
+                class="post-for-status-pill"
+                [class.is-confirmed]="postForConfirmed"
+              >
+                {{ (postForConfirmed ? 'PORTAL.LOCATIONS.CONFIRMED' : 'PORTAL.LOCATIONS.CONFIRM_NEEDED') | translate }}
+              </span>
+            </div>
+
+            <div class="post-for-controls" *ngIf="requiresPostForConfirmation">
+              <label class="post-for-select-label" for="post-for-select">
+                {{ 'PORTAL.LOCATIONS.POST_FOR_QUESTION' | translate }}
+              </label>
+              <div class="post-for-select-row">
+                <select
+                  id="post-for-select"
+                  class="form-select post-for-select"
+                  [ngModel]="activeProviderId"
+                  (ngModelChange)="onPostForLocationChange($event)"
+                  [disabled]="submitting || switchingPostFor"
+                >
+                  <option *ngFor="let loc of availableLocations" [value]="loc.id">
+                    {{ formatPostForLocation(loc) }}
+                  </option>
+                </select>
+                <button
+                  *ngIf="!postForConfirmed"
+                  type="button"
+                  class="btn btn-primary btn-sm post-for-confirm-btn"
+                  [disabled]="submitting || switchingPostFor"
+                  (click)="confirmPostForLocation()"
+                >
+                  {{ 'PORTAL.LOCATIONS.CONFIRM_LOCATION_BTN' | translate }}
+                </button>
+              </div>
+              <span class="post-for-single-hint">{{ 'PORTAL.LOCATIONS.ONE_LOCATION_PER_POST' | translate }}</span>
+            </div>
+          </section>
+
           <app-quick-post
             *ngIf="quickPostAvailable"
             [today]="minStartDate"
@@ -1092,6 +1162,9 @@ export interface EditorGalleryItem {
           <!-- Synchronized Bottom Action Buttons (Visible across all viewports) -->
           <div class="bottom-actions card card-flat">
             <div class="bottom-actions-status">
+              <span *ngIf="providerName" class="post-for-final-badge">
+                {{ 'PORTAL.LOCATIONS.POST_FOR' | translate }}: <strong>{{ providerName }}</strong>
+              </span>
               <span *ngIf="isDirty" class="unsaved-indicator">
                 <span class="unsaved-dot"></span>
                 <span>{{ 'PORTAL.EVENT_EDITOR.UNSAVED_CHANGES' | translate }}</span>
@@ -1129,7 +1202,7 @@ export interface EditorGalleryItem {
                   <span *ngIf="submitting && saveTargetStatus === 'draft'" class="spinner-inline"></span>
                   <span>{{ 'PORTAL.EVENT_EDITOR.SAVE_DRAFT_BTN' | translate }}</span>
                 </button>
-                <button type="button" class="btn btn-primary" (click)="publishListing()" [disabled]="submitting">
+                <button type="button" class="btn btn-primary" (click)="publishListing()" [disabled]="submitting || isManagerRestricted">
                   <span *ngIf="submitting && saveTargetStatus === 'published'" class="spinner-inline"></span>
                   <span>{{ (isEditMode && !isDraft ? 'PORTAL.EVENT_EDITOR.SAVE_UPDATE_BTN' : 'PORTAL.EVENT_EDITOR.PUBLISH_BTN') | translate }}</span>
                 </button>
@@ -1147,6 +1220,12 @@ export interface EditorGalleryItem {
                 <span class="preview-approx-note">{{ 'PORTAL.EVENT_EDITOR.PREVIEW.APPROXIMATE_NOTE' | translate }}</span>
               </div>
               <span class="live-pill">{{ 'PORTAL.EVENT_EDITOR.PREVIEW.LIVE_SYNC' | translate }}</span>
+            </div>
+
+            <!-- Selected Location Confirmation Badge on Final Preview -->
+            <div *ngIf="providerName" class="preview-location-strip">
+              <span class="preview-location-label">{{ 'PORTAL.LOCATIONS.POST_FOR' | translate }}:</span>
+              <strong class="preview-location-name">{{ providerName }}</strong>
             </div>
 
             <!-- Placement Mode Selector -->
@@ -2941,10 +3020,153 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   private router = inject(Router);
   private authService = inject(AuthService);
   private businessService = inject(BusinessService);
+  private locationsService = inject(LocationsService, { optional: true });
   private customerErrorService = inject(CustomerErrorService);
   private cdr = inject(ChangeDetectorRef);
   private i18n = inject(I18nService);
   private publishingAccess = inject(PublishingAccessService);
+
+  private locationChangeSub?: Subscription;
+  activeProviderId: string | null = null;
+  providerLogoUrl: string | null = null;
+  postForConfirmed = false;
+  switchingPostFor = false;
+  private readonly editorSwitchGuard: UnsavedLocationSwitchGuard = {
+    hasUnsavedWork: () => this.isDirty && !this.submitting,
+  };
+
+  get availableLocations(): BusinessLocation[] {
+    return this.locationsService?.locations() ?? [];
+  }
+
+  get requiresPostForConfirmation(): boolean {
+    return !this.isEditMode && !this.eventId && this.availableLocations.length > 1;
+  }
+
+  get showPostForSelector(): boolean {
+    return !this.isEditMode && !this.eventId && Boolean(this.providerName);
+  }
+
+  get isManagerRestricted(): boolean {
+    return Boolean(this.locationsService?.isManagerOfActive());
+  }
+
+  formatPostForLocation(loc: BusinessLocation): string {
+    return locationLabel(loc);
+  }
+
+  getProviderInitials(): string {
+    return (this.providerName || 'VB').trim().slice(0, 2).toUpperCase();
+  }
+
+  confirmPostForLocation(): void {
+    this.postForConfirmed = true;
+    this.errorMessage = null;
+    this.cdr.markForCheck();
+  }
+
+  async onPostForLocationChange(targetProviderId: string): Promise<void> {
+    if (!targetProviderId || this.isEditMode || this.eventId || this.switchingPostFor) return;
+    if (targetProviderId === this.activeProviderId) {
+      this.postForConfirmed = true;
+      this.cdr.markForCheck();
+      return;
+    }
+    this.switchingPostFor = true;
+    this.errorMessage = null;
+    this.cdr.markForCheck();
+    try {
+      const switched = await this.locationsService?.requestSwitch(targetProviderId, { skipGuard: true });
+      if (switched) {
+        this.postForConfirmed = true;
+        await this.syncActiveLocationIntoNewDraft();
+      }
+    } catch {
+      this.errorMessage = this.i18n.t('PORTAL.LOCATIONS.SWITCH_ERROR');
+    } finally {
+      this.switchingPostFor = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  private async hydrateProviderDefaultsFromSession(): Promise<void> {
+    const user = this.authService.currentUser;
+    const provider = user?.provider_link;
+    if (!provider) return;
+
+    this.activeProviderId = provider.id || null;
+    this.providerName = provider.name || 'Your Business';
+    this.providerLogoUrl = provider.logo
+      ? this.businessService.getAssetUrl(provider.logo, 'width=72&height=72&fit=cover')
+      : null;
+    this.providerAddress = (provider.address || '').trim();
+    const validCoords = this.extractValidCoordinates(provider.location);
+    if (validCoords) {
+      this.providerLat = validCoords.lat;
+      this.providerLng = validCoords.lng;
+    } else {
+      this.providerLat = null;
+      this.providerLng = null;
+    }
+
+    if (
+      provider.id &&
+      (provider.address === undefined || provider.location === undefined) &&
+      typeof (this.businessService as any).getProviderById === 'function'
+    ) {
+      try {
+        const fullProvider = await this.businessService.getProviderById(provider.id);
+        if (fullProvider && fullProvider.id === provider.id) {
+          if (fullProvider.name) this.providerName = fullProvider.name;
+          if (fullProvider.logo) {
+            this.providerLogoUrl = this.businessService.getAssetUrl(fullProvider.logo, 'width=72&height=72&fit=cover');
+          }
+          this.providerAddress = (fullProvider.address || '').trim();
+          const fetchedCoords = this.extractValidCoordinates(fullProvider.location);
+          if (fetchedCoords) {
+            this.providerLat = fetchedCoords.lat;
+            this.providerLng = fetchedCoords.lng;
+          }
+        }
+      } catch {
+        // Fall back cleanly to existing manual location selection workflow
+      }
+    }
+  }
+
+  private async syncActiveLocationIntoNewDraft(): Promise<void> {
+    await this.hydrateProviderDefaultsFromSession();
+    // Clear stale Quick Post duplicate warning from the previously selected location
+    this.quickPostDuplicateWarning = null;
+
+    // Default event address & map pin to the newly selected location unless user explicitly customized a venue
+    if (!this.manuallyEditedFields.has('address')) {
+      this.draft.address = this.providerAddress;
+    }
+    if (!this.manuallyEditedFields.has('location')) {
+      if (this.providerLat !== null && this.providerLng !== null) {
+        this.lat = this.providerLat;
+        this.lng = this.providerLng;
+        this.draft.location_point = {
+          type: 'Point',
+          coordinates: [Number(this.providerLng), Number(this.providerLat)],
+        };
+        if (this.map && this.marker) {
+          this.marker.setLatLng([this.providerLat, this.providerLng]);
+          this.map.setView([this.providerLat, this.providerLng], 15);
+        }
+        const closest = nearestArea(this.availableAreas, this.providerLat, this.providerLng);
+        if (closest) {
+          this.selectedAreaId = closest.id;
+        }
+      } else {
+        this.lat = null;
+        this.lng = null;
+        this.draft.location_point = null;
+      }
+    }
+    this.cdr.markForCheck();
+  }
 
   categories: EventCategory[] = EVENT_CATEGORIES;
   readonly priceUnits: readonly PriceUnit[] = PRICE_UNITS;
@@ -3805,45 +4027,36 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   private readonly onWindowResizeBound = () => this.updatePhonePreviewScale();
 
   async ngOnInit(): Promise<void> {
-    const user = this.authService.currentUser;
-    const provider = user?.provider_link;
-    if (provider) {
-      this.providerName = provider.name || 'Your Business';
-      this.providerAddress = (provider.address || '').trim();
-      const validCoords = this.extractValidCoordinates(provider.location);
-      if (validCoords) {
-        this.providerLat = validCoords.lat;
-        this.providerLng = validCoords.lng;
-      }
+    this.locationsService?.registerSwitchGuard(this.editorSwitchGuard);
+    await this.hydrateProviderDefaultsFromSession();
 
-      // Defensive fallback only when session provider_link did not include address/location yet (zero extra call otherwise)
-      if (
-        provider.id &&
-        provider.address === undefined &&
-        provider.location === undefined &&
-        typeof (this.businessService as any).getProviderById === 'function'
-      ) {
-        try {
-          const fullProvider = await this.businessService.getProviderById(provider.id);
-          if (fullProvider) {
-            if (!this.providerName && fullProvider.name) this.providerName = fullProvider.name;
-            this.providerAddress = (fullProvider.address || '').trim();
-            const fetchedCoords = this.extractValidCoordinates(fullProvider.location);
-            if (fetchedCoords) {
-              this.providerLat = fetchedCoords.lat;
-              this.providerLng = fetchedCoords.lng;
-            }
-          }
-        } catch {
-          // Fall back cleanly to existing manual location selection workflow
+    if (this.locationsService && !this.locationsService.loaded() && !this.locationsService.loading()) {
+      void this.locationsService.load().then(() => this.cdr.markForCheck());
+    }
+
+    if (this.locationsService?.locationChanged$) {
+      this.locationChangeSub = this.locationsService.locationChanged$.subscribe((ev) => {
+        if (!ev.currentId || ev.currentId === this.activeProviderId) return;
+        if (this.isEditMode || this.eventId) {
+          // Existing posts & drafts remain attached to their original provider; never edit under another location
+          this.isDirty = false;
+          void this.router.navigate(['/app/listings']);
+          return;
         }
-      }
+        // Switching active location from header or another tab updates the new post's target location
+        this.postForConfirmed = ev.source === 'local';
+        void this.syncActiveLocationIntoNewDraft();
+      });
     }
 
     try {
       this.availableAreas = await this.businessService.getAreas();
       if (this.availableAreas.length > 0) {
-        this.selectedAreaId = this.availableAreas[0].id;
+        const nearest =
+          this.providerLat !== null && this.providerLng !== null
+            ? nearestArea(this.availableAreas, this.providerLat, this.providerLng)
+            : null;
+        this.selectedAreaId = nearest?.id ?? this.availableAreas[0].id;
       }
     } catch {
       // safe fallback in service
@@ -3883,6 +4096,8 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   ngOnDestroy(): void {
+    this.locationChangeSub?.unsubscribe();
+    this.locationsService?.unregisterSwitchGuard(this.editorSwitchGuard);
     if (this.touchDragTimer) {
       clearTimeout(this.touchDragTimer);
       this.touchDragTimer = null;
@@ -4049,6 +4264,7 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
     try {
       // NEVER include credentials, passwords, or tokens in recovery data
       const data = {
+        providerId: this.activeProviderId || this.authService.currentUser?.provider_link?.id || null,
         name: this.draft.name,
         category: this.draft.category,
         description: typeof this.draft.description === 'string'
@@ -4103,6 +4319,11 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       if (!raw) return;
       const data = JSON.parse(raw);
       if (!data) return;
+      // Never restore an unpublished draft created for a different business location
+      const currentProviderId = this.activeProviderId || this.authService.currentUser?.provider_link?.id || null;
+      if (data.providerId && currentProviderId && data.providerId !== currentProviderId) {
+        return;
+      }
 
       if (data.name && !this.draft.name) this.draft.name = data.name;
       if (data.category && !this.draft.category) this.draft.category = data.category;
@@ -5142,6 +5363,17 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   async publishListing(): Promise<void> {
+    if (this.isManagerRestricted) {
+      this.errorMessage = this.i18n.t('PORTAL.LOCATIONS.MANAGER_NO_PUBLISH');
+      this.cdr.markForCheck();
+      return;
+    }
+    if (this.requiresPostForConfirmation && !this.postForConfirmed) {
+      this.errorMessage = this.i18n.t('PORTAL.LOCATIONS.POST_FOR_CONFIRM_REQUIRED');
+      this.scrollToElementId('post-for-selector');
+      this.cdr.markForCheck();
+      return;
+    }
     if (!this.validateForm(true)) return;
     if (this.quickPostApplied && !this.quickPostReviewConfirmed) {
       this.errorMessage = this.qpText('finalReviewRequired');
@@ -5149,7 +5381,11 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       this.cdr.markForCheck();
       return;
     }
-    await this.executeSave('published');
+    if (typeof (this.publishingAccess as any).runSerializedPublish === 'function') {
+      await this.publishingAccess.runSerializedPublish(() => this.executeSave('published'));
+    } else {
+      await this.executeSave('published');
+    }
   }
 
   private async executeSave(status: 'draft' | 'published'): Promise<void> {
@@ -5211,6 +5447,12 @@ export class ListingEditorComponent implements OnInit, AfterViewInit, OnDestroy 
       if (status === 'published' && !alreadyPublished) {
         const access = await this.publishingAccess.check(user.email || '', providerId);
         if (!access.allowed) {
+          if (access.reason === 'manager_restricted') {
+            this.errorMessage = this.i18n.t('PORTAL.LOCATIONS.MANAGER_NO_PUBLISH');
+            this.submitting = false;
+            this.cdr.markForCheck();
+            return;
+          }
           // Match VAMO: retain the complete first post as a draft before checkout.
           billingReason = access.reason;
           status = 'draft';

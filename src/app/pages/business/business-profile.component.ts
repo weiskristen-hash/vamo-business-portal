@@ -3,6 +3,8 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterModule } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
+import { LocationsService, UnsavedLocationSwitchGuard } from '../../core/services/locations.service';
+import { Subscription } from 'rxjs';
 import { BusinessService } from '../../core/services/business.service';
 import { CustomerErrorService } from '../../core/services/customer-error.service';
 import { I18nService, BUSINESS_TYPES } from '../../core/i18n/i18n.service';
@@ -2266,8 +2268,45 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
     );
   });
 
+  private locationsService = inject(LocationsService, { optional: true });
+  private userSub?: Subscription;
+  private profileLoadSeq = 0;
+  private readonly switchGuard: UnsavedLocationSwitchGuard = {
+    hasUnsavedWork: () => this.isDirty(),
+  };
+
   async ngOnInit(): Promise<void> {
+    this.locationsService?.registerSwitchGuard(this.switchGuard);
+    if (this.authService?.user$ && typeof this.authService.user$.subscribe === 'function') {
+      this.userSub = this.authService.user$.subscribe((nextUser) => {
+        const nextProviderId = nextUser?.provider_link?.id ?? null;
+        const loadedId = this.provider()?.id ?? null;
+        if (nextProviderId && loadedId && nextProviderId !== loadedId) {
+          this.resetMapForLocationSwitch();
+          void this.loadProfile();
+        }
+      });
+    }
     await Promise.all([this.loadProfile(), this.loadPublishedAreas()]);
+  }
+
+  private resetMapForLocationSwitch(): void {
+    this.clearMapInitTimers();
+    if (this.marker) {
+      try {
+        this.marker.off?.();
+        this.marker.remove?.();
+      } catch {}
+      this.marker = null;
+    }
+    if (this.map) {
+      try {
+        this.map.off?.();
+        this.map.remove?.();
+      } catch {}
+      this.map = null;
+    }
+    this.mapInitialized = false;
   }
 
   async loadPublishedAreas(): Promise<void> {
@@ -2301,6 +2340,8 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.userSub?.unsubscribe();
+    this.locationsService?.unregisterSwitchGuard(this.switchGuard);
     this.clearMapInitTimers();
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.onWindowResizeBound);
@@ -2346,11 +2387,13 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
   }
 
   async loadProfile(): Promise<void> {
+    const seq = ++this.profileLoadSeq;
     this.loading.set(true);
     this.loadError.set(null);
 
     try {
       const user = await this.authService.waitForInitialAuth();
+      if (seq !== this.profileLoadSeq || this.destroyed) return;
       const providerLink = user?.provider_link;
 
       if (!providerLink?.id) {
@@ -2359,17 +2402,21 @@ export class BusinessProfileComponent implements OnInit, AfterViewInit, OnDestro
 
       // Fetch full provider record with expanded media
       const fullProvider = await this.businessService.getProviderById(providerLink.id);
+      if (seq !== this.profileLoadSeq || this.destroyed) return;
       this.provider.set(fullProvider);
       this.profileCompletenessService.syncSavedProvider(fullProvider);
 
       this.populateForm(fullProvider);
     } catch (err: any) {
+      if (seq !== this.profileLoadSeq || this.destroyed) return;
       this.loadError.set(this.customerErrorService.toCustomerMessage(err, 'load'));
     } finally {
-      this.loading.set(false);
-      if (this.provider() && !this.destroyed) {
-        this.scheduleMapInit(50);
-        this.applyContextualFocusFromRoute();
+      if (seq === this.profileLoadSeq && !this.destroyed) {
+        this.loading.set(false);
+        if (this.provider()) {
+          this.scheduleMapInit(50);
+          this.applyContextualFocusFromRoute();
+        }
       }
     }
   }
