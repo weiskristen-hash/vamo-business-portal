@@ -1106,7 +1106,29 @@ export const enTranslations: Record<string, any> = {
       "SWITCH_CONFIRM_BTN": "Switch location",
       "SWITCHED_TO": "Switched active location to {{name}}.",
       "SYNCED_OTHER_TAB": "Active location changed to {{name}} in another tab.",
-      "SWITCH_ERROR": "Could not switch location. Please try again."
+      "SWITCH_ERROR": "Could not switch location. Please try again.",
+      "NAV_LABEL": "Locations",
+      "MANAGE_TITLE": "Manage Locations",
+      "MANAGE_SUBTITLE": "Switch between your VAMO Business locations, add branches, and view your shared subscription quota.",
+      "MANAGE_LINK": "Manage locations",
+      "SHARED_PLAN_HEADING": "Shared Subscription & Quota",
+      "SHARED_PLAN_NONE": "No active subscription",
+      "SHARED_QUOTA_USED": "published this period (all locations)",
+      "EXTRA_CREDITS": "extra credits",
+      "QUOTA_UNAVAILABLE": "Quota temporarily unavailable — please refresh",
+      "ACTIVE_BADGE": "Active",
+      "ROLE_OWNER": "Owner",
+      "SWITCH_BTN": "Switch to this location",
+      "SWITCHING": "Switching…"
+    },
+    "QUICK_SETUP": {
+      "DUPLICATE_TITLE": "Possible existing business found",
+      "DUPLICATE_DESC": "A similar business already exists on VAMO. Please verify you are not creating a duplicate profile:",
+      "FIELD_MISSING": "Not found — please fill in this field.",
+      "FIELD_CHECK": "Prefilled — please double-check.",
+      "PIN_PLACED": "Map pin placed automatically from your address — drag to fine-tune.",
+      "HOURS_EXTRACTED": "Opening hours detected and ready to save.",
+      "LOGO_READY": "Authorized logo ready to upload ({{name}})."
     },
     "COMPLETENESS": {
       "TITLE": "Profile Completeness",

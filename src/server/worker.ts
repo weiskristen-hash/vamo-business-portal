@@ -1,9 +1,10 @@
 import { FlyerAnalysisEnv, handleFlyerAnalysis } from './flyer-analysis';
+import { BusinessSetupEnv, handleBusinessSetupExtraction } from './business-setup-analysis';
 export interface WorkerAssetsBinding {
   fetch(request: Request): Promise<Response>;
 }
 
-export interface PortalWorkerEnv extends FlyerAnalysisEnv {
+export interface PortalWorkerEnv extends FlyerAnalysisEnv, BusinessSetupEnv {
   ASSETS?: WorkerAssetsBinding;
   ENVIRONMENT?: string;
   DIRECTUS_URL?: string;
@@ -837,6 +838,10 @@ export async function handlePortalRequest(
 
   if (url.pathname === '/api/quick-post/analyze') {
     return handleFlyerAnalysis(request, env, fetchFn);
+  }
+
+  if (url.pathname === '/api/quick-setup/extract') {
+    return handleBusinessSetupExtraction(request, env, fetchFn);
   }
 
   if (url.pathname === '/api/referral/registration') {

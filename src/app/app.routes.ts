@@ -92,6 +92,13 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'locations',
+        loadComponent: () =>
+          import('./pages/locations/manage-locations.component').then(
+            (m) => m.ManageLocationsComponent
+          ),
+      },
+      {
         path: 'locations/add',
         loadComponent: () =>
           import('./pages/locations/add-location.component').then(

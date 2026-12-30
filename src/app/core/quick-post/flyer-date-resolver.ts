@@ -29,6 +29,7 @@ export interface FlyerDateResolution {
   /** Machine-readable reason code for localized UI messaging. */
   reasonCode:
     | 'exact_match'
+    | 'contextual_date_resolved'
     | 'relative_confirmed'
     | 'year_inferred'
     | 'year_transition_inferred'
@@ -306,6 +307,51 @@ function expandTwoDigitYear(yy: number): number {
   return yy >= 70 ? 1900 + yy : 2000 + yy;
 }
 
+function parseContextualCalendarDate(normText: string): ParsedExplicitDate | null {
+  const yearMatch = normText.match(/\b(20\d{2})\b/);
+  const explicitYear = yearMatch ? Number(yearMatch[1]) : null;
+
+  // Last Day of <Year> / New Year's Eve / Nochevieja / Fin de Año / Réveillon / Saint-Sylvestre -> Dec 31
+  if (
+    /\b(?:last\s+day\s+of\s+(?:the\s+year|20\d{2})|ultimo\s+dia\s+de(?:l\s+ano|\s+20\d{2})|dernier\s+jour\s+de\s+(?:l'annee|20\d{2})|new\s+year'?s?\s+eve|nye\b|nochevieja|fin\s+de\s+ano|despedida\s+de\s+ano|reveillon\s+(?:du\s+nouvel\s+an|de\s+la\s+saint[- ]sylvestre)|saint[- ]sylvestre)\b/.test(
+      normText,
+    )
+  ) {
+    return { day: 31, month: 12, year: explicitYear };
+  }
+
+  // First Day of <Year> / New Year's Day / Año Nuevo / Jour de l'An -> Jan 1
+  if (
+    /\b(?:first\s+day\s+of\s+(?:the\s+year|20\d{2})|primer\s+dia\s+de(?:l\s+ano|\s+20\d{2})|premier\s+jour\s+de\s+(?:l'annee|20\d{2})|new\s+year'?s?\s+day|ano\s+nuevo|jour\s+de\s+l'an)\b/.test(
+      normText,
+    )
+  ) {
+    return { day: 1, month: 1, year: explicitYear };
+  }
+
+  // Christmas Eve / Nochebuena / Réveillon de Noël -> Dec 24
+  if (/\b(?:christmas\s+eve|nochebuena|reveillon\s+de\s+noel)\b/.test(normText)) {
+    return { day: 24, month: 12, year: explicitYear };
+  }
+
+  // Christmas Day / Navidad / Noël -> Dec 25
+  if (/\b(?:christmas\s+day|merry\s+christmas|dia\s+de\s+navidad|navidad|jour\s+de\s+noel)\b/.test(normText)) {
+    return { day: 25, month: 12, year: explicitYear };
+  }
+
+  // Valentine's Day / San Valentín / Saint-Valentin -> Feb 14
+  if (/\b(?:valentine'?s?\s+day|san\s+valentin|saint[- ]valentin)\b/.test(normText)) {
+    return { day: 14, month: 2, year: explicitYear };
+  }
+
+  // Halloween -> Oct 31
+  if (/\bhalloween\b/.test(normText)) {
+    return { day: 31, month: 10, year: explicitYear };
+  }
+
+  return null;
+}
+
 function parseExplicitCalendarDate(normText: string): ParsedExplicitDate | null {
   // 1. ISO date: YYYY-MM-DD or YYYY/MM/DD
   const isoMatch = normText.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
@@ -458,7 +504,7 @@ function parseExplicitCalendarDate(normText: string): ParsedExplicitDate | null 
     return { day: a, month: b, year, invalidCalendar: true };
   }
 
-  return null;
+  return parseContextualCalendarDate(normText);
 }
 
 function nextOccurrenceOfWeekday(todayStr: string, target: FlyerWeekdayKey, strictFuture: boolean): string {

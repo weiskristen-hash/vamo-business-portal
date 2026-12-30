@@ -113,6 +113,11 @@ export class PublishingAccessService {
   async check(email: string, providerId: string): Promise<PublishingAccess> {
     if (!email || !providerId) throw new Error('Publishing account information is missing.');
 
+    // Ensure multi-location role state is hydrated before allowing publish so managers cannot race past restrictions
+    if (this.locations && typeof this.locations.ensureLoaded === 'function' && !this.locations.loaded()) {
+      await this.locations.ensureLoaded().catch(() => []);
+    }
+
     // Match existing multi-location restriction: managers cannot publish posts
     if (this.locations?.isManagerOfActive()) {
       return { allowed: false, reason: 'manager_restricted' };
