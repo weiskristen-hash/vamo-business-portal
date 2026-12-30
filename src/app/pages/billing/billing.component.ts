@@ -65,9 +65,25 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
       <p class="page-subtitle">{{ 'PORTAL.BILLING.SUBTITLE' | translate }}</p>
     </div>
   </header>
-  <div *ngIf="returnEventId" class="status-banner" role="status">
-    {{ (returnReason === 'quota' ? 'PORTAL.BILLING.DRAFT_QUOTA_NOTICE' : 'PORTAL.BILLING.DRAFT_SUBSCRIPTION_NOTICE') | translate }}
-    <button type="button" class="btn btn-secondary btn-sm" (click)="returnToDraft()">{{ 'PORTAL.BILLING.RETURN_TO_DRAFT' | translate }}</button>
+  <div *ngIf="returnEventId" class="status-banner draft-preservation-banner" data-testid="saved-draft-banner" role="status">
+    <div class="draft-preservation-body">
+      <span class="draft-preservation-icon" aria-hidden="true">📝</span>
+      <div class="draft-preservation-copy">
+        <strong class="draft-preservation-title">
+          {{
+            savedDraftTitle()
+              ? ('PORTAL.BILLING.DRAFT_BANNER_TITLE_NAMED' | translate: { title: savedDraftTitle() })
+              : ('PORTAL.BILLING.DRAFT_BANNER_TITLE' | translate)
+          }}
+        </strong>
+        <p class="draft-preservation-desc">
+          {{ (returnReason === 'quota' ? 'PORTAL.BILLING.DRAFT_QUOTA_NOTICE' : 'PORTAL.BILLING.DRAFT_SUBSCRIPTION_NOTICE') | translate }}
+        </p>
+      </div>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm draft-return-btn" data-testid="return-to-draft-btn" (click)="returnToDraft()">
+      {{ 'PORTAL.BILLING.RETURN_TO_DRAFT' | translate }}
+    </button>
   </div>
 
   <!-- Global Feedback Banners -->
@@ -545,13 +561,19 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
         <p class="section-subtitle">
           {{ 'PORTAL.BILLING.PLANS_SUBTITLE' | translate }}
         </p>
+        <div class="plans-zero-commission-pill" data-testid="plans-zero-commission-pill">
+          <span aria-hidden="true">✓</span>
+          <span>{{ 'PORTAL.BILLING.ZERO_COMMISSION_HIGHLIGHT' | translate }}</span>
+        </div>
       </div>
 
       <!-- Plan Cards Grid -->
-      <div *ngIf="plans().length > 0" class="plans-grid">
+      <div *ngIf="orderedPlans().length > 0" class="plans-grid plans-grid--simplified" data-testid="plans-grid">
         <div
-          *ngFor="let plan of plans()"
+          *ngFor="let plan of orderedPlans()"
           class="card plan-card"
+          [attr.data-testid]="'plan-card-' + plan.tier"
+          [class.plan-card--recommended]="isRecommendedPlan(plan)"
           [class.plan-card--selected]="selectedPlan()?.id === plan.id"
           [class.plan-card--current]="isCurrentPlan(plan) || isPendingPlan(plan)"
           (click)="selectPlan(plan)"
@@ -561,18 +583,33 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
               <h3 class="plan-name">{{ planTitleKey(plan.name) | translate }}</h3>
               <span *ngIf="isCurrentPlan(plan)" class="badge badge-current">{{ 'PORTAL.BILLING.BADGE_CURRENT' | translate }}</span>
               <span *ngIf="isPendingPlan(plan)" class="badge badge-scheduled">{{ 'PORTAL.BILLING.BADGE_SCHEDULED' | translate }}</span>
+              <span
+                *ngIf="isRecommendedPlan(plan)"
+                class="badge badge-recommended"
+                data-testid="plan-recommended-badge"
+              >{{ 'PORTAL.BILLING.BADGE_RECOMMENDED' | translate }}</span>
             </div>
+
             <div class="plan-price">
               <span class="currency-amount">{{ formatPrice(plan.amount, plan.currency) }}</span>
               <span class="interval-text">/ {{ (plan.interval === 'year' ? 'PORTAL.BILLING.INTERVAL_YEAR' : 'PORTAL.BILLING.INTERVAL_MONTH') | translate }}</span>
             </div>
+
+            <div class="plan-allowance-pill" [attr.data-testid]="'plan-allowance-' + plan.tier">
+              <span class="plan-allowance-icon" aria-hidden="true">✦</span>
+              <span>{{ getPlanAllowanceLabel(plan) }}</span>
+            </div>
+
+            <p class="plan-best-for" [attr.data-testid]="'plan-best-for-' + plan.tier">
+              {{ getPlanBestForKey(plan) | translate }}
+            </p>
             <p *ngIf="plan.description && getPlanFeatures(plan).length === 0" class="plan-description">{{ plan.description }}</p>
           </div>
 
           <div class="plan-card-body">
-            <span class="features-label">{{ 'PORTAL.BILLING.ENTITLEMENTS_LABEL' | translate }}</span>
+            <span class="features-label">{{ 'PORTAL.BILLING.PLAN_HIGHLIGHTS_LABEL' | translate }}</span>
             <ul class="features-list">
-              <li *ngFor="let feat of getPlanFeatures(plan)" class="feature-item">
+              <li *ngFor="let feat of getPlanSpecificBenefits(plan)" class="feature-item">
                 <span class="feature-check">✓</span>
                 <span class="feature-text">{{ feat }}</span>
               </li>
@@ -583,16 +620,53 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
             <button
               type="button"
               class="btn btn-block"
-              [class.btn-primary]="selectedPlan()?.id === plan.id"
-              [class.btn-outline-primary]="selectedPlan()?.id !== plan.id && !isCurrentPlan(plan) && !isPendingPlan(plan)"
+              [attr.data-testid]="'plan-select-btn-' + plan.tier"
+              [class.btn-primary]="selectedPlan()?.id === plan.id || (isRecommendedPlan(plan) && !selectedPlan())"
+              [class.btn-outline-primary]="selectedPlan()?.id !== plan.id && !(isRecommendedPlan(plan) && !selectedPlan()) && !isCurrentPlan(plan) && !isPendingPlan(plan)"
               [disabled]="isCurrentPlan(plan) || isPendingPlan(plan)"
             >
               <span *ngIf="isCurrentPlan(plan)">{{ 'PORTAL.BILLING.BTN_ACTIVE' | translate }}</span>
               <span *ngIf="isPendingPlan(plan)">{{ 'PORTAL.BILLING.BADGE_SCHEDULED' | translate }}</span>
               <span *ngIf="!isCurrentPlan(plan) && !isPendingPlan(plan)">
-                {{ (selectedPlan()?.id === plan.id ? 'PORTAL.BILLING.BTN_SELECTED' : 'PORTAL.BILLING.BTN_SELECT') | translate }}
+                {{
+                  selectedPlan()?.id === plan.id
+                    ? ('PORTAL.BILLING.BTN_SELECTED' | translate)
+                    : ('PORTAL.BILLING.BTN_SELECT_TIER' | translate: { plan: (planTitleKey(plan.name) | translate) })
+                }}
               </span>
             </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Common Benefits & Shared Multi-Location Allowance (Shown Once) -->
+      <div *ngIf="orderedPlans().length > 0" class="card plans-common-card" data-testid="plans-common-benefits">
+        <div class="plans-common-header">
+          <h3 class="plans-common-title">{{ 'PORTAL.BILLING.COMMON_BENEFITS_TITLE' | translate }}</h3>
+        </div>
+        <ul class="plans-common-grid">
+          <li class="plans-common-item">
+            <span class="feature-check" aria-hidden="true">✓</span>
+            <span>{{ 'PORTAL.BILLING.COMMON_BENEFIT_PROMOTION' | translate }}</span>
+          </li>
+          <li class="plans-common-item">
+            <span class="feature-check" aria-hidden="true">✓</span>
+            <span>{{ 'PORTAL.BILLING.COMMON_BENEFIT_DISCOVERY' | translate }}</span>
+          </li>
+          <li class="plans-common-item">
+            <span class="feature-check" aria-hidden="true">✓</span>
+            <span>{{ 'PORTAL.BILLING.COMMON_BENEFIT_BOOKINGS' | translate }}</span>
+          </li>
+          <li class="plans-common-item">
+            <span class="feature-check" aria-hidden="true">✓</span>
+            <span>{{ 'PORTAL.BILLING.COMMON_BENEFIT_FLEXIBLE' | translate }}</span>
+          </li>
+        </ul>
+        <div class="plans-shared-allowance" data-testid="plans-shared-allowance-note">
+          <span class="plans-shared-icon" aria-hidden="true">📍</span>
+          <div class="plans-shared-copy">
+            <strong>{{ 'PORTAL.BILLING.SHARED_LOCATIONS_TITLE' | translate }}</strong>
+            <p>{{ 'PORTAL.BILLING.SHARED_LOCATIONS_DESC' | translate }}</p>
           </div>
         </div>
       </div>
@@ -632,13 +706,16 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
       </div>
 
       <!-- Action Panel for Selected Plan (Subscribe / Change) -->
-      <div *ngIf="selectedPlan() as selPlan" class="card checkout-panel">
+      <div *ngIf="selectedPlan() as selPlan" id="billing-checkout-panel" class="card checkout-panel" data-testid="billing-checkout-panel">
         <div class="checkout-header">
           <h3>
             {{ (subscription() === null ? 'PORTAL.BILLING.CHECKOUT_TITLE_NEW' : 'PORTAL.BILLING.CHECKOUT_TITLE_CHANGE') | translate }}
           </h3>
           <p>
             {{ (subscription() === null ? 'PORTAL.BILLING.CHECKOUT_SUBTITLE_NEW' : 'PORTAL.BILLING.CHECKOUT_SUBTITLE') | translate: { name: (planTitleKey(selPlan.name) | translate), price: formatPrice(selPlan.amount, selPlan.currency), interval: ((selPlan.interval === 'year' ? 'PORTAL.BILLING.INTERVAL_YEAR' : 'PORTAL.BILLING.INTERVAL_MONTH') | translate) } }}
+          </p>
+          <p *ngIf="subscription() === null" class="checkout-allowance-summary" data-testid="checkout-allowance-summary">
+            {{ getPlanAllowanceLabel(selPlan) }} · {{ 'PORTAL.BILLING.CHECKOUT_SHARED_SHORT' | translate }}
           </p>
         </div>
 
@@ -817,6 +894,10 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
               amount: formatExactPrice(checkoutPreview()!.renewalAmount ?? checkoutPreview()!.subtotal, checkoutPreview()!.currency),
               interval: (((checkoutPreview()!.renewalInterval || checkoutPreview()!.interval || selPlan.interval) === 'year' ? 'PORTAL.BILLING.INTERVAL_YEAR' : 'PORTAL.BILLING.INTERVAL_MONTH') | translate)
             } }}
+          </p>
+
+          <p *ngIf="returnEventId" class="checkout-draft-note" data-testid="checkout-draft-return-note">
+            📝 {{ 'PORTAL.BILLING.CHECKOUT_DRAFT_RETURN_NOTE' | translate }}
           </p>
 
           <p class="charge-protection-note">
@@ -1305,6 +1386,19 @@ import type { Stripe, StripeElements } from '@stripe/stripe-js';
         </div>
       </div>
     </section>
+
+    <!-- ── ONE-TIME PURCHASE OPTIONS DIVIDER (SEPARATE FROM MONTHLY SUBSCRIPTIONS) ── -->
+    <div
+      *ngIf="featuredPackageEnabled() || featuredPackages().length > 0"
+      class="one-time-options-divider"
+      data-testid="one-time-options-divider"
+    >
+      <div class="one-time-options-header">
+        <span class="one-time-options-eyebrow">{{ 'PORTAL.BILLING.ONE_TIME_OPTIONS_EYEBROW' | translate }}</span>
+        <h2 class="one-time-options-title">{{ 'PORTAL.BILLING.ONE_TIME_OPTIONS_TITLE' | translate }}</h2>
+        <p class="one-time-options-subtitle">{{ 'PORTAL.BILLING.ONE_TIME_OPTIONS_SUBTITLE' | translate }}</p>
+      </div>
+    </div>
 
     <!-- ── ONE-TIME FEATURED EVENT PACKAGE SECTION ───────────────────── -->
     <section
@@ -3329,13 +3423,86 @@ export class BillingComponent implements OnInit, OnDestroy {
   i18n = inject(I18nService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
-  get returnEventId(): string | null {
-    const id = this.route.snapshot.queryParamMap.get('returnEventId');
-    return id && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
+  private static readonly RETURN_DRAFT_CTX_KEY = 'vamo_billing_return_draft';
+  private static readonly RETURN_DRAFT_TTL_MS = 60 * 60 * 1000;
+  private restoredReturnDraft = signal<{ eventId: string; reason: string | null } | null>(null);
+  savedDraftTitle = signal<string | null>(null);
+
+  private isValidReturnEventId(id: string | null | undefined): id is string {
+    return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
   }
-  get returnReason(): string | null { return this.route.snapshot.queryParamMap.get('reason'); }
+
+  private readStoredReturnDraft(expectedUserId?: string | null): { eventId: string; reason: string | null } | null {
+    try {
+      if (typeof sessionStorage === 'undefined') return null;
+      const raw = sessionStorage.getItem(BillingComponent.RETURN_DRAFT_CTX_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !this.isValidReturnEventId(parsed.eventId)) return null;
+      const createdAt = Number(parsed.createdAt ?? 0);
+      if (!Number.isFinite(createdAt) || Date.now() - createdAt > BillingComponent.RETURN_DRAFT_TTL_MS) {
+        sessionStorage.removeItem(BillingComponent.RETURN_DRAFT_CTX_KEY);
+        return null;
+      }
+      if (expectedUserId && parsed.userId && parsed.userId !== expectedUserId) {
+        return null;
+      }
+      const reason = typeof parsed.reason === 'string' && parsed.reason.trim() ? parsed.reason.trim() : null;
+      return { eventId: parsed.eventId, reason };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeStoredReturnDraft(eventId: string, reason: string | null, userId?: string | null): void {
+    try {
+      if (typeof sessionStorage === 'undefined' || !this.isValidReturnEventId(eventId)) return;
+      sessionStorage.setItem(
+        BillingComponent.RETURN_DRAFT_CTX_KEY,
+        JSON.stringify({
+          eventId,
+          reason: reason ?? null,
+          userId: userId ?? this.authService.currentUser?.id ?? null,
+          createdAt: Date.now(),
+        }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private clearStoredReturnDraft(): void {
+    this.restoredReturnDraft.set(null);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(BillingComponent.RETURN_DRAFT_CTX_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  get returnEventId(): string | null {
+    const rawParam = this.route.snapshot?.queryParamMap?.get('returnEventId');
+    if (rawParam !== null && rawParam !== undefined && rawParam !== '') {
+      return this.isValidReturnEventId(rawParam) ? rawParam : null;
+    }
+    const restored = this.restoredReturnDraft()?.eventId;
+    return this.isValidReturnEventId(restored) ? restored : null;
+  }
+  get returnReason(): string | null {
+    const rawReason = this.route.snapshot?.queryParamMap?.get('reason');
+    if (rawReason !== null && rawReason !== undefined && rawReason !== '') {
+      return rawReason;
+    }
+    return this.restoredReturnDraft()?.reason ?? null;
+  }
   async returnToDraft(): Promise<void> {
-    if (this.returnEventId) await this.router.navigate(['/app/listings/edit', this.returnEventId]);
+    const targetId = this.returnEventId;
+    if (targetId) {
+      this.clearStoredReturnDraft();
+      await this.router.navigate(['/app/listings/edit', targetId]);
+    }
   }
 
   // Core State Signals
@@ -3675,6 +3842,25 @@ export class BillingComponent implements OnInit, OnDestroy {
       'billing';
     this.featuredAcquisitionSource.set(utmSource || 'billing');
 
+    const rawReturnEventParam = this.route.snapshot?.queryParamMap?.get('returnEventId');
+    const rawReturnReasonParam = this.route.snapshot?.queryParamMap?.get('reason');
+    if (this.isValidReturnEventId(rawReturnEventParam)) {
+      this.writeStoredReturnDraft(rawReturnEventParam, rawReturnReasonParam ?? null);
+    } else if (!rawReturnEventParam) {
+      const storedCtx = this.readStoredRedirectContext();
+      if (this.isValidReturnEventId(storedCtx?.returnEventId)) {
+        this.restoredReturnDraft.set({
+          eventId: storedCtx.returnEventId,
+          reason: typeof storedCtx.returnReason === 'string' ? storedCtx.returnReason : null,
+        });
+      } else {
+        const storedDraft = this.readStoredReturnDraft(this.authService.currentUser?.id ?? null);
+        if (storedDraft) {
+          this.restoredReturnDraft.set(storedDraft);
+        }
+      }
+    }
+
     const requestedEventId =
       this.route.snapshot?.queryParamMap?.get('eventId') ??
       this.returnEventId;
@@ -3758,14 +3944,39 @@ export class BillingComponent implements OnInit, OnDestroy {
         return;
       }
 
+      // Bind or verify any persisted first-post draft return context against the authenticated user
+      const urlReturnId = this.route.snapshot?.queryParamMap?.get('returnEventId');
+      if (this.isValidReturnEventId(urlReturnId)) {
+        this.writeStoredReturnDraft(urlReturnId, this.route.snapshot?.queryParamMap?.get('reason') ?? null, user.id);
+      } else if (!urlReturnId && this.restoredReturnDraft()) {
+        const verifiedDraft = this.readStoredReturnDraft(user.id);
+        const storedCtx = this.readStoredRedirectContext();
+        const ctxMatchesUser =
+          storedCtx &&
+          storedCtx.userId === user.id &&
+          this.isValidReturnEventId(storedCtx.returnEventId);
+        if (ctxMatchesUser) {
+          this.restoredReturnDraft.set({
+            eventId: storedCtx.returnEventId,
+            reason: typeof storedCtx.returnReason === 'string' ? storedCtx.returnReason : null,
+          });
+        } else if (verifiedDraft) {
+          this.restoredReturnDraft.set(verifiedDraft);
+        } else {
+          this.restoredReturnDraft.set(null);
+        }
+      }
+
       await Promise.all([
         this.loadSubscription(user.email),
         this.loadPlans(),
+        this.loadPlanLimits(),
         this.loadAddonPrices(),
         this.loadSavedMethods(),
         this.loadBillingHistory(),
         this.loadCheckoutPromo(),
         this.loadFeaturedPackageData(),
+        this.loadSavedDraftSummary(),
       ]);
     } catch (err) {
       this.activeErrorPayload.set(null);
@@ -3914,6 +4125,39 @@ export class BillingComponent implements OnInit, OnDestroy {
     } catch {
       this.plans.set([]);
       this.setTranslatedError('PORTAL.BILLING.EMPTY_PLANS');
+    }
+  }
+
+  async loadPlanLimits(): Promise<void> {
+    if (typeof this.stripeService.getPlanLimits !== 'function') return;
+    try {
+      const limits = await this.stripeService.getPlanLimits();
+      if (Array.isArray(limits) && limits.length > 0) {
+        this.planLimits.set(limits);
+      }
+    } catch {
+      // Fall back safely to Stripe plan catalog maxPosts
+    }
+  }
+
+  private async loadSavedDraftSummary(): Promise<void> {
+    const draftId = this.returnEventId;
+    if (!draftId) {
+      this.savedDraftTitle.set(null);
+      return;
+    }
+    const existing = this.providerEvents().find((ev) => ev.id === draftId);
+    if (existing?.name?.trim()) {
+      this.savedDraftTitle.set(existing.name.trim());
+      return;
+    }
+    if (typeof (this.businessService as any).getEventById !== 'function') return;
+    try {
+      const ev = await (this.businessService as any).getEventById(draftId);
+      const title = typeof ev?.name === 'string' ? ev.name.trim() : '';
+      this.savedDraftTitle.set(title || null);
+    } catch {
+      this.savedDraftTitle.set(null);
     }
   }
 
@@ -4895,6 +5139,14 @@ export class BillingComponent implements OnInit, OnDestroy {
       this.reviewTargetPriceId.set(null);
       this.prefillPromoCodeIfEligible();
       void this.prepareCheckoutForCurrentSelection(nextPlan, prepSeq);
+      if (typeof document !== 'undefined') {
+        setTimeout(() => {
+          const el = document.getElementById('billing-checkout-panel');
+          if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        }, 80);
+      }
     } else if (nextPlan && this.subscription()) {
       this.capturePlanChangeReviewSnapshot(nextPlan);
       const appliedPromo =
@@ -8169,20 +8421,30 @@ export class BillingComponent implements OnInit, OnDestroy {
         approvedAmountDue: typeof preview?.amountDueToday === 'number' ? preview.amountDueToday : plan.amount,
         approvedCurrency: (preview?.currency || plan.currency || 'usd').toLowerCase(),
         promoCodeId: preview?.promoCodeId ?? null,
+        returnEventId: this.returnEventId,
+        returnReason: this.returnReason,
         stage: 'auth_pending',
         createdAt: Date.now(),
       });
     }
+    const returnParams: Record<string, string> = {
+      checkout_redirect: '1',
+    };
+    if (this.returnEventId) {
+      returnParams['returnEventId'] = this.returnEventId;
+    }
+    if (this.returnReason) {
+      returnParams['reason'] = this.returnReason;
+    }
     if (typeof this.stripeService.buildPortalReturnUrl === 'function') {
-      return this.stripeService.buildPortalReturnUrl('/app/billing', {
-        checkout_redirect: '1',
-      });
+      return this.stripeService.buildPortalReturnUrl('/app/billing', returnParams);
     }
     const origin =
       typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
         ? window.location.origin
         : 'https://business.vamo-app.com';
-    return `${origin}/app/billing?checkout_redirect=1`;
+    const qs = new URLSearchParams(returnParams).toString();
+    return `${origin}/app/billing?${qs}`;
   }
 
   private buildAddonCheckoutReturnUrl(): string {
@@ -8206,18 +8468,28 @@ export class BillingComponent implements OnInit, OnDestroy {
         approvedAmountDue: this.getEffectiveAddonAmount(addon),
         approvedCurrency: (addon.currency || 'usd').toLowerCase(),
         promoCodeId: this.addonPromoResult()?.valid ? (this.addonPromoResult()?.promoCodeId ?? null) : null,
+        returnEventId: this.returnEventId,
+        returnReason: this.returnReason,
         stage: 'auth_pending',
         createdAt: Date.now(),
       });
     }
+    const addonParams: Record<string, string> = { addon_redirect: 'single_post' };
+    if (this.returnEventId) {
+      addonParams['returnEventId'] = this.returnEventId;
+    }
+    if (this.returnReason) {
+      addonParams['reason'] = this.returnReason;
+    }
     if (typeof this.stripeService.buildPortalReturnUrl === 'function') {
-      return this.stripeService.buildPortalReturnUrl('/app/billing', { addon_redirect: 'single_post' });
+      return this.stripeService.buildPortalReturnUrl('/app/billing', addonParams);
     }
     const origin =
       typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
         ? window.location.origin
         : 'https://business.vamo-app.com';
-    return `${origin}/app/billing?addon_redirect=single_post`;
+    const qs = new URLSearchParams(addonParams).toString();
+    return `${origin}/app/billing?${qs}`;
   }
 
   private hasProcessedRedirectIntent(intentId: string): boolean {
@@ -8391,6 +8663,14 @@ export class BillingComponent implements OnInit, OnDestroy {
       this.redirectRecoveryState.set('verification_failed');
       this.setTranslatedError('PORTAL.BILLING.ERROR_REDIRECT_VERIFICATION_MISMATCH');
       return;
+    }
+
+    // Restore first-post draft return context preserved across the 3DS redirect
+    if (!this.returnEventId && this.isValidReturnEventId(storedCtx.returnEventId)) {
+      this.restoredReturnDraft.set({
+        eventId: storedCtx.returnEventId,
+        reason: typeof storedCtx.returnReason === 'string' ? storedCtx.returnReason : null,
+      });
     }
 
     // Reject tampered URL parameters (never allow URL params to override original checkout context)
@@ -8831,6 +9111,93 @@ export class BillingComponent implements OnInit, OnDestroy {
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────
+
+  orderedPlans = computed<StripePlan[]>(() => {
+    const order: Record<string, number> = { starter: 0, basic: 1, advanced: 2 };
+    return [...this.plans()].sort((a, b) => {
+      const rankA = a.tier in order ? order[a.tier] : 99;
+      const rankB = b.tier in order ? order[b.tier] : 99;
+      if (rankA !== rankB) return rankA - rankB;
+      return a.amount - b.amount;
+    });
+  });
+
+  isRecommendedPlan(plan: StripePlan): boolean {
+    return plan.tier === 'basic' && !this.isCurrentPlan(plan) && !this.isPendingPlan(plan);
+  }
+
+  getAuthoritativeMaxPosts(plan: StripePlan): number {
+    const limits = this.planLimits();
+    if (Array.isArray(limits) && limits.length > 0) {
+      const planNameLower = (plan.name ?? '').toLowerCase();
+      const matched = limits.find((entry) => {
+        const entryName = (entry.productName ?? '').toLowerCase();
+        if (!entryName) return false;
+        if (planNameLower && (planNameLower.includes(entryName) || entryName.includes(planNameLower))) {
+          return true;
+        }
+        if (typeof this.stripeService.tierFromProductName === 'function') {
+          return this.stripeService.tierFromProductName(entry.productName) === plan.tier;
+        }
+        return false;
+      });
+      if (matched && typeof matched.max_posts === 'number' && Number.isFinite(matched.max_posts) && matched.max_posts > 0) {
+        return matched.max_posts;
+      }
+    }
+    if (typeof plan.maxPosts === 'number' && Number.isFinite(plan.maxPosts) && plan.maxPosts > 0) {
+      return plan.maxPosts;
+    }
+    return plan.tier === 'advanced' ? 8 : plan.tier === 'basic' ? 4 : 1;
+  }
+
+  getPlanAllowanceLabel(plan: StripePlan): string {
+    const count = this.getAuthoritativeMaxPosts(plan);
+    const key = count === 1 ? 'PORTAL.BILLING.PLAN_ALLOWANCE_ONE' : 'PORTAL.BILLING.PLAN_ALLOWANCE_MANY';
+    return this.i18n.t(key, { count });
+  }
+
+  getPlanBestForKey(plan: StripePlan): string {
+    switch (plan.tier) {
+      case 'basic':
+        return 'PORTAL.BILLING.PLAN_BEST_FOR_BASIC';
+      case 'advanced':
+        return 'PORTAL.BILLING.PLAN_BEST_FOR_ADVANCED';
+      default:
+        return 'PORTAL.BILLING.PLAN_BEST_FOR_STARTER';
+    }
+  }
+
+  getPlanSpecificBenefits(plan: StripePlan): string[] {
+    const count = this.getAuthoritativeMaxPosts(plan);
+    const quotaLine = this.i18n.t(
+      count === 1 ? 'PORTAL.BILLING.PLAN_BENEFIT_POSTS_ONE' : 'PORTAL.BILLING.PLAN_BENEFIT_POSTS_MANY',
+      { count },
+    );
+    switch (plan.tier) {
+      case 'starter':
+        return [
+          quotaLine,
+          this.i18n.t('PORTAL.BILLING.PLAN_BENEFIT_STARTER_PLACEMENT'),
+          this.i18n.t('PORTAL.BILLING.PLAN_BENEFIT_STARTER_UPGRADE'),
+        ];
+      case 'basic':
+        return [
+          quotaLine,
+          this.i18n.t('PORTAL.BILLING.PLAN_BENEFIT_BASIC_PLACEMENT'),
+          this.i18n.t('PORTAL.BILLING.PLAN_BENEFIT_ANALYTICS'),
+        ];
+      case 'advanced':
+        return [
+          quotaLine,
+          this.i18n.t('PORTAL.BILLING.PLAN_BENEFIT_ADVANCED_PLACEMENT'),
+          this.i18n.t('PORTAL.BILLING.PLAN_BENEFIT_ADVANCED_PROMO'),
+          this.i18n.t('PORTAL.BILLING.PLAN_BENEFIT_ANALYTICS'),
+        ];
+      default:
+        return this.getPlanFeatures(plan);
+    }
+  }
 
   getPlanFeatures(plan: StripePlan): string[] {
     if (plan.tier) {

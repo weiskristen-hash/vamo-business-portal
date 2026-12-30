@@ -33,8 +33,9 @@ export class LocationsService implements OnDestroy {
   readonly loading = signal<boolean>(false);
   readonly switching = signal<boolean>(false);
   readonly lastError = signal<string | null>(null);
+  readonly membershipLoadFailed = signal<boolean>(false);
   readonly activeProviderId = signal<string | null>(null);
-  /** True when the active provider_link was absent from provider_members (e.g. admin or Studio-linked account). */
+  /** True when the active provider_link was absent from provider_members (never granted synthetic owner role). */
   readonly activeMissingFromMembers = signal<boolean>(false);
 
   readonly activeLocation = computed<BusinessLocation | null>(() => {
@@ -54,22 +55,29 @@ export class LocationsService implements OnDestroy {
   readonly isManagerOfActive = computed<boolean>(() => this.activeLocation()?.role === 'manager');
 
   /**
-   * Matches Isla-Labs-DR/vamo-app: only owners add locations (managers cannot publish or add),
-   * and only when the multi-location list loaded successfully so the user can always switch back.
-   * Also supports active owners whose provider_link is authoritative even if provider_members
-   * has not yet backfilled their initial row (e.g. Directus Admin or Studio-linked staging testers).
+   * Fail-closed ownership check: ONLY verified 'owner' memberships from Provider - List Locations
+   * may add locations. NEVER infers owner permissions from failed or missing membership lookups.
    */
   readonly canAddLocation = computed<boolean>(() => {
-    if (!this.loaded()) return false;
+    if (!this.loaded() || this.membershipLoadFailed()) return false;
     const active = this.activeLocation();
-    if (active) {
-      return active.role === 'owner';
-    }
-    return Boolean(this.activeProviderId());
+    return Boolean(active && active.role === 'owner');
   });
 
-  /** Matches existing restriction: managers cannot publish posts. */
-  readonly canPublish = computed<boolean>(() => !this.isManagerOfActive());
+  /**
+   * Fail-closed publishing permission check: managers cannot publish, and failed membership
+   * lookups never infer owner publishing permissions.
+   */
+  readonly canPublish = computed<boolean>(() => {
+    if (this.membershipLoadFailed()) return false;
+    if (this.isManagerOfActive()) return false;
+    if (this.loaded()) {
+      const active = this.activeLocation();
+      if (!active) return false;
+      return active.role === 'owner';
+    }
+    return true;
+  });
 
   private readonly locationChangedSubject = new Subject<LocationChangeEvent>();
   readonly locationChanged$ = this.locationChangedSubject.asObservable();
@@ -205,18 +213,21 @@ export class LocationsService implements OnDestroy {
     if (!flowId) {
       this.locations.set([]);
       this.loaded.set(false);
+      this.membershipLoadFailed.set(true);
       this.activeMissingFromMembers.set(false);
       return [];
     }
 
     this.loading.set(true);
     this.lastError.set(null);
+    this.membershipLoadFailed.set(false);
     try {
       const rawBody = await this.callFlow(flowId, {});
       const body = rawBody?.data && Array.isArray(rawBody.data.locations) ? rawBody.data : rawBody;
       if (!body || !Array.isArray(body.locations)) {
         this.locations.set([]);
         this.loaded.set(false);
+        this.membershipLoadFailed.set(true);
         this.activeMissingFromMembers.set(false);
         return [];
       }
@@ -228,7 +239,7 @@ export class LocationsService implements OnDestroy {
           logo: typeof l.logo === 'string' ? l.logo : (l.logo?.id ?? null),
           city: typeof l.city === 'string' ? l.city : null,
           status: typeof l.status === 'string' ? l.status : null,
-          role: l.role === 'manager' ? 'manager' : 'owner',
+          role: l.role === 'owner' ? 'owner' : 'manager',
         }));
 
       const resolvedActiveId =
@@ -236,27 +247,14 @@ export class LocationsService implements OnDestroy {
           ? body.active
           : (this.authService.currentUser?.provider_link?.id ?? null);
 
-      let missingFromMembers = false;
-      const activeProviderObj = this.authService.currentUser?.provider_link;
-      if (resolvedActiveId && activeProviderObj && activeProviderObj.id === resolvedActiveId && !list.some((l) => l.id === resolvedActiveId)) {
-        missingFromMembers = true;
-        const logoId =
-          typeof activeProviderObj.logo === 'object'
-            ? (activeProviderObj.logo as any)?.id ?? null
-            : activeProviderObj.logo ?? null;
-        list.unshift({
-          id: activeProviderObj.id,
-          name: String(activeProviderObj.name || ''),
-          logo: logoId,
-          city: activeProviderObj.city ?? null,
-          status: activeProviderObj.status ?? null,
-          role: 'owner',
-        });
-      }
+      const missingFromMembers = Boolean(
+        resolvedActiveId && !list.some((l) => l.id === resolvedActiveId),
+      );
 
       this.activeMissingFromMembers.set(missingFromMembers);
       this.locations.set(list);
       this.loaded.set(true);
+      this.membershipLoadFailed.set(false);
       if (resolvedActiveId) {
         this.activeProviderId.set(resolvedActiveId);
       }
@@ -264,6 +262,7 @@ export class LocationsService implements OnDestroy {
     } catch {
       this.locations.set([]);
       this.loaded.set(false);
+      this.membershipLoadFailed.set(true);
       this.activeMissingFromMembers.set(false);
       return [];
     } finally {

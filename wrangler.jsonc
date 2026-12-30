@@ -24,7 +24,8 @@
         "QUICK_POST_ENABLED": "true",
         "QUICK_POST_MODEL": "gpt-4.1-mini",
         "QUICK_SETUP_ENABLED": "true",
-        "QUICK_SETUP_ALLOWED_MODE": "active_staging_users"
+        "QUICK_SETUP_ALLOWED_MODE": "active_staging_users",
+        "GOOGLE_PLACES_COMPLIANCE_VERIFIED": "false"
       },
       "ratelimits": [
         {

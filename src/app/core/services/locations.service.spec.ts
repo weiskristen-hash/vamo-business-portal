@@ -141,7 +141,26 @@ describe('Multi-Location Helpers & LocationsService', () => {
       const list = await service.load();
       expect(list).toEqual([]);
       expect(service.loaded()).toBe(false);
+      expect(service.membershipLoadFailed()).toBe(true);
+      // Never infer owner permissions from failed membership lookups
       expect(service.canAddLocation()).toBe(false);
+      expect(service.canPublish()).toBe(false);
+    });
+
+    it('never infers synthetic owner role when active provider is absent from Provider - List Locations membership', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ active: 'prov-unverified', locations: [locB] }), { status: 200 }),
+      );
+      userSubject.next({
+        id: 'user-1',
+        email: 'owner@example.com',
+        provider_link: { id: 'prov-unverified', name: 'Unverified Venue' },
+      });
+      await service.load();
+
+      expect(service.activeMissingFromMembers()).toBe(true);
+      expect(service.canAddLocation()).toBe(false);
+      expect(service.canPublish()).toBe(false);
     });
 
     it('switches active location via Provider - Switch Location, verifies provider_link, and broadcasts cross-tab sync', async () => {

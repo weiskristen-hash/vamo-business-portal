@@ -5657,6 +5657,172 @@ describe('BillingComponent', () => {
     });
   });
 
+  describe('Simplified Plan Selection & First-Post Checkout UX', () => {
+    afterEach(() => {
+      sessionStorage.removeItem('vamo_billing_return_draft');
+      sessionStorage.removeItem('vamo_billing_3ds_ctx');
+    });
+
+    it('renders three clean plan cards recommending Basic without auto-selecting or charging it', async () => {
+      component.subscription.set(null);
+      component.plans.set([mockPlans[2], mockPlans[0], mockPlans[1]]);
+      component.planLimits.set([
+        { productName: 'Starter Plan', max_posts: 1 },
+        { productName: 'Basic Plan', max_posts: 4 },
+        { productName: 'Advanced Plan', max_posts: 8 },
+      ]);
+      fixture.detectChanges();
+
+      const cards = Array.from(
+        fixture.nativeElement.querySelectorAll('[data-testid^="plan-card-"]'),
+      ) as HTMLElement[];
+      expect(cards.length).toBe(3);
+      expect(cards.map((c) => c.getAttribute('data-testid'))).toEqual([
+        'plan-card-starter',
+        'plan-card-basic',
+        'plan-card-advanced',
+      ]);
+
+      // Basic is recommended visually, but NO plan is auto-selected or charged
+      expect(component.selectedPlan()).toBeNull();
+      expect(fixture.nativeElement.querySelectorAll('[data-testid="plan-recommended-badge"]').length).toBe(1);
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="plan-card-basic"] [data-testid="plan-recommended-badge"]'),
+      ).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('[data-testid="billing-checkout-panel"]')).toBeNull();
+      expect(stripeServiceSpy.createSubscription).not.toHaveBeenCalled();
+    });
+
+    it('uses authoritative Directus plan_limits for card posting allowances and shows common benefits + multi-location sharing once', () => {
+      component.subscription.set(null);
+      component.plans.set(mockPlans);
+      component.planLimits.set([
+        { productName: 'Starter Plan', max_posts: 2 },
+        { productName: 'Basic Plan', max_posts: 5 },
+        { productName: 'Advanced Plan', max_posts: 12 },
+      ]);
+      fixture.detectChanges();
+
+      expect(component.getAuthoritativeMaxPosts(mockPlans[0])).toBe(2);
+      expect(component.getAuthoritativeMaxPosts(mockPlans[1])).toBe(5);
+      expect(component.getAuthoritativeMaxPosts(mockPlans[2])).toBe(12);
+
+      const basicAllowance = fixture.nativeElement.querySelector('[data-testid="plan-allowance-basic"]') as HTMLElement;
+      expect(basicAllowance.textContent).toContain('5');
+      expect(basicAllowance.textContent).toContain('32-day');
+
+      // Common benefits and shared multi-location allowance appear once (not repeated per card)
+      expect(fixture.nativeElement.querySelectorAll('[data-testid="plans-common-benefits"]').length).toBe(1);
+      expect(fixture.nativeElement.querySelectorAll('[data-testid="plans-shared-allowance-note"]').length).toBe(1);
+
+      const starterCardText = (
+        fixture.nativeElement.querySelector('[data-testid="plan-card-starter"]') as HTMLElement
+      ).textContent ?? '';
+      expect(starterCardText).not.toContain('0% commission');
+      const commonText = (
+        fixture.nativeElement.querySelector('[data-testid="plans-common-benefits"]') as HTMLElement
+      ).textContent ?? '';
+      expect(commonText).toContain('0% commission');
+      expect(commonText).toContain('Multiple locations share one subscription');
+    });
+
+    it('separates one-time purchase options clearly from monthly subscriptions while keeping them accessible', () => {
+      component.subscription.set(null);
+      component.plans.set(mockPlans);
+      component.featuredPackageEnabled.set(true);
+      fixture.detectChanges();
+
+      const divider = fixture.nativeElement.querySelector('[data-testid="one-time-options-divider"]') as HTMLElement;
+      const featured = fixture.nativeElement.querySelector('[data-testid="featured-package-section"]') as HTMLElement;
+      expect(divider).not.toBeNull();
+      expect(featured).not.toBeNull();
+      expect(divider.textContent).toContain('One-Time Purchase Options');
+    });
+
+    it('preserves saved first post (returnEventId) across checkout, 3DS redirect URLs, and returns directly to draft after verified activation', async () => {
+      billingParams = { returnEventId: 'ev-first-post-77', reason: 'subscription' };
+      component.subscription.set(null);
+      component.plans.set(mockPlans);
+      await component.ngOnInit();
+      fixture.detectChanges();
+
+      // Saved draft banner displays with return button
+      const draftBanner = fixture.nativeElement.querySelector('[data-testid="saved-draft-banner"]') as HTMLElement;
+      expect(draftBanner).not.toBeNull();
+      expect(draftBanner.textContent).toContain('saved as a draft');
+
+      // 3DS return URL preserves returnEventId and reason, and persists it in 3DS context
+      stripeServiceSpy.buildPortalReturnUrl = vi.fn(
+        (path: string, params: Record<string, string>) =>
+          `https://staging-business.vamo-app.com${path}?${new URLSearchParams(params).toString()}`,
+      );
+      const returnUrl = (component as any).buildSubscriptionCheckoutReturnUrl(
+        mockPlans[1],
+        { amountDueToday: 5900, currency: 'usd', promoCodeId: null },
+        false,
+        null,
+      );
+      expect(returnUrl).toContain('returnEventId=ev-first-post-77');
+      expect(returnUrl).toContain('reason=subscription');
+
+      const storedCtx = JSON.parse(sessionStorage.getItem('vamo_billing_3ds_ctx') || '{}');
+      expect(storedCtx.returnEventId).toBe('ev-first-post-77');
+      expect(storedCtx.returnReason).toBe('subscription');
+
+      // Even if URL loses returnEventId during 3DS redirect, recovery restores it and navigates to draft ONLY after verified activation
+      billingParams = {};
+      (component as any).restoredReturnDraft.set(null);
+      sessionStorage.removeItem('vamo_billing_return_draft');
+
+      stripeServiceSpy.getSubscription.mockResolvedValueOnce({
+        subscriptionId: 'sub_verified_basic',
+        subscriptionItemId: 'si_verified_basic',
+        status: 'active',
+        currentPeriodStart: 1700000000,
+        currentPeriodEnd: 1702678400,
+        cancelAtPeriodEnd: false,
+        plan: {
+          priceId: mockPlans[1].id,
+          productName: 'Basic Plan',
+          amount: 5900,
+          currency: 'usd',
+          interval: 'month',
+        },
+      });
+      (component as any).restoredReturnDraft.set({ eventId: 'ev-first-post-77', reason: 'subscription' });
+      const router = TestBed.inject(Router);
+      const navSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      await (component as any).finalizeSubscriptionSuccess(mockPlans[1]);
+      expect(navSpy).toHaveBeenCalledWith(['/app/listings/edit', 'ev-first-post-77']);
+    });
+
+    it('renders simplified plan cards and shared benefits cleanly in EN, ES, and FR', () => {
+      const i18n = TestBed.inject(I18nService);
+      component.subscription.set(null);
+      component.plans.set(mockPlans);
+
+      i18n.setLang('es');
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="plan-recommended-badge"]')?.textContent,
+      ).toContain('Recomendado');
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="plans-shared-allowance-note"]')?.textContent,
+      ).toContain('Varias ubicaciones');
+
+      i18n.setLang('fr');
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="plan-recommended-badge"]')?.textContent,
+      ).toContain('Recommandé');
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="plans-shared-allowance-note"]')?.textContent,
+      ).toContain('Plusieurs établissements');
+
+      i18n.setLang('en');
+    });
+  });
+
 });
 
 
