@@ -1,5 +1,6 @@
-import { Component, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
+import { PwaService } from './core/services/pwa.service';
 
 @Component({
   selector: 'app-root',
@@ -7,6 +8,11 @@ import { RouterOutlet } from '@angular/router';
   imports: [RouterOutlet],
   template: '<router-outlet></router-outlet>',
 })
-export class App {
+export class App implements OnInit {
+  private readonly pwaService = inject(PwaService);
   protected readonly title = signal('VAMO Business Portal');
+
+  ngOnInit(): void {
+    this.pwaService.initialize();
+  }
 }

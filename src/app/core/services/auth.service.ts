@@ -984,6 +984,12 @@ export class AuthService implements OnDestroy {
       console.warn('[AuthService] Directus logout error:', err);
     }
 
+    try {
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHES' });
+      }
+    } catch {}
+
     this.userSubject.next(null);
 
     if (redirect) {
@@ -1085,6 +1091,7 @@ export class AuthService implements OnDestroy {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.resumeSession);
       window.addEventListener('focus', this.resumeSession);
+      window.addEventListener('pageshow', this.resumeSession);
       window.addEventListener('storage', this.handleStorageChange);
       document.addEventListener('visibilitychange', this.resumeVisibleSession);
     }
@@ -1095,6 +1102,7 @@ export class AuthService implements OnDestroy {
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.resumeSession);
       window.removeEventListener('focus', this.resumeSession);
+      window.removeEventListener('pageshow', this.resumeSession);
       window.removeEventListener('storage', this.handleStorageChange);
       document.removeEventListener('visibilitychange', this.resumeVisibleSession);
     }

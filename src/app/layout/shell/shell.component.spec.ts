@@ -4,6 +4,7 @@ import { ShellComponent } from './shell.component';
 import { provideRouter } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessService } from '../../core/services/business.service';
+import { PwaService } from '../../core/services/pwa.service';
 import { I18nService, LANG_PREF_KEY } from '../../core/i18n/i18n.service';
 
 describe('ShellComponent', () => {
@@ -159,6 +160,57 @@ describe('ShellComponent', () => {
       const signOutBtn = modal?.querySelectorAll('button')[0] as HTMLButtonElement;
       signOutBtn.click();
       expect(auth.logout).toHaveBeenCalled();
+    });
+  });
+
+  describe('Mobile-First PWA Navigation, Install Guide & Update Banner', () => {
+    it('renders mobile bottom navigation with 5 actions including Create Post while preserving sidebar', () => {
+      fixture.detectChanges();
+      const compiled = fixture.nativeElement as HTMLElement;
+      const navItems = compiled.querySelectorAll('.pwa-bottom-nav .pwa-bottom-nav-item');
+      expect(navItems.length).toBe(5);
+      expect(compiled.querySelector('app-sidebar')).toBeTruthy();
+      expect(compiled.querySelector('.pwa-bottom-nav-item--create')).toBeTruthy();
+    });
+
+    it('renders localized install banner on mobile and opens iOS instructions modal', async () => {
+      const pwa = TestBed.inject(PwaService);
+      const i18n = TestBed.inject(I18nService);
+      i18n.setLang('es');
+      pwa.platform.set('ios');
+      pwa.isStandalone.set(false);
+      pwa.installDismissed.set(false);
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      const banner = compiled.querySelector('.pwa-install-banner');
+      expect(banner).toBeTruthy();
+      expect(banner?.textContent).toContain('Instalar VAMO Business');
+
+      await component.onInstallApp();
+      fixture.detectChanges();
+
+      const modal = compiled.querySelector('.pwa-guide-modal');
+      expect(modal).toBeTruthy();
+      expect(modal?.textContent).toContain('Agregar a inicio');
+
+      component.onEscape();
+      fixture.detectChanges();
+      expect(compiled.querySelector('.pwa-guide-modal')).toBeFalsy();
+      i18n.setLang('en');
+    });
+
+    it('renders update available banner and invokes PwaService.applyUpdate on click', () => {
+      const pwa = TestBed.inject(PwaService);
+      const applySpy = vi.spyOn(pwa, 'applyUpdate').mockImplementation(() => {});
+      pwa.setUpdateAvailableForTesting(true);
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      const updateBtn = compiled.querySelector('.pwa-update-btn') as HTMLButtonElement;
+      expect(updateBtn).toBeTruthy();
+      updateBtn.click();
+      expect(applySpy).toHaveBeenCalledTimes(1);
     });
   });
 });

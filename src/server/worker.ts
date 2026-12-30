@@ -876,6 +876,45 @@ export async function handlePortalRequest(
     if (
       (request.method === 'GET' || request.method === 'HEAD') &&
       assetRes.status === 200 &&
+      url.pathname === '/sw.js'
+    ) {
+      const swHeaders = new Headers(assetRes.headers);
+      swHeaders.set('Content-Type', 'application/javascript; charset=utf-8');
+      swHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      swHeaders.set('Service-Worker-Allowed', '/');
+      swHeaders.set('X-Content-Type-Options', 'nosniff');
+      if (isPreviewHost) {
+        swHeaders.set('X-Robots-Tag', 'noindex, nofollow');
+      }
+      return new Response(request.method === 'HEAD' ? null : assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers: swHeaders,
+      });
+    }
+
+    if (
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      assetRes.status === 200 &&
+      url.pathname === '/manifest.webmanifest'
+    ) {
+      const manifestHeaders = new Headers(assetRes.headers);
+      manifestHeaders.set('Content-Type', 'application/manifest+json; charset=utf-8');
+      manifestHeaders.set('Cache-Control', 'no-cache, must-revalidate');
+      manifestHeaders.set('X-Content-Type-Options', 'nosniff');
+      if (isPreviewHost) {
+        manifestHeaders.set('X-Robots-Tag', 'noindex, nofollow');
+      }
+      return new Response(request.method === 'HEAD' ? null : assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers: manifestHeaders,
+      });
+    }
+
+    if (
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      assetRes.status === 200 &&
       contentType.includes('text/html')
     ) {
       const rawHtml = await assetRes.clone().text().catch(() => '');
@@ -885,6 +924,7 @@ export async function handlePortalRequest(
         headers.delete('ETag');
         headers.delete('Content-Length');
         headers.set('Content-Type', 'text/html; charset=UTF-8');
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
         headers.set('X-Robots-Tag', robotsHeader);
         return new Response(request.method === 'HEAD' ? null : html, {
           status: assetRes.status,
